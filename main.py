@@ -42,29 +42,24 @@ except Exception as e:
     st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
     hoja_excel = None
 
-# --- 2. CONFIGURACIÓN DE PÁGINA Y CSS ---
+# --- 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD ---
 st.set_page_config(page_title="C5 - Registro Maestro", layout="wide", initial_sidebar_state="expanded")
-st.markdown("""
-        <style>
-        #MainMenu {visibility: hidden;}
-        footer {visibility: hidden;}
-        header {visibility: hidden;}
-        
-        /* Fix para hacer visibles los textos de los botones */
-        div.stButton > button {
-            background-color: rgba(10, 15, 25, 0.8) !important;
-            color: white !important;
-            border: 1px solid #00d4ff !important;
-        }
-        div.stButton > button p {
-            color: white !important;
-        }
-        </style>
-    """, unsafe_allow_html=True)
 
-st.markdown(
-    """
+st.markdown("""
     <style>
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+    header {visibility: hidden;}
+    
+    div.stButton > button {
+        background-color: rgba(10, 15, 25, 0.8) !important;
+        color: white !important;
+        border: 1px solid #00d4ff !important;
+    }
+    div.stButton > button p {
+        color: white !important;
+    }
+    
     .video-background {
         position: fixed;
         top: 0; left: 0;
@@ -95,9 +90,7 @@ st.markdown(
             <source src="https://raw.githubusercontent.com/JhonAlisHarol/APLICACION-DE-PRUEBA/main/Fondo%20Animado%20De%20La%20Tierra%20Girando%20Para%20Tu%20PC.mp4" type="video/mp4">
         </video>
     </div>
-    """,
-    unsafe_allow_html=True
-)
+""", unsafe_allow_html=True)
 
 # --- 3. ESTADOS Y FUNCIONES AUXILIARES ---
 if "autenticado" not in st.session_state: st.session_state.autenticado = False
