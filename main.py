@@ -154,7 +154,7 @@ def pantalla_login():
     usuarios_permitidos = {
         "JAVIER GONZALEZ": "12345678",
         "ALISJHON": "199432",
-        "CONC5": "CONC505", "CORCOLON": "CORCOLC3", "YANILKA RODRIGUEZ": "142012"
+        "CONC5": "CONC505", "CORCOLON": "CORCOLC3", "COMDA": "COMDA2027"
     }
 
     user = st.text_input("Usuario")
