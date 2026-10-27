@@ -43,75 +43,64 @@ except Exception as e:
     hoja_excel = None
 
 # ==============================================================================
-# 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (CON FONDO DE VIDEO SEGURO)
+# 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (CON NUEVO VIDEO DE FONDO)
 # ==============================================================================
 st.set_page_config(page_title="C5 - Registro Maestro", layout="wide", initial_sidebar_state="expanded")
 
-import os
-import base64
+st.markdown("""
+        <style>
+        #MainMenu {visibility: hidden;}
+        footer {visibility: hidden;}
+        header {visibility: hidden;}
+        
+        div.stButton > button {
+            background-color: rgba(10, 15, 25, 0.8) !important;
+            color: white !important;
+            border: 1px solid #00d4ff !important;
+        }
+        div.stButton > button p {
+            color: white !important;
+        }
+        </style>
+    """, unsafe_allow_html=True)
 
-def obtener_video_base64(ruta_video):
-    if os.path.exists(ruta_video):
-        with open(ruta_video, "rb") as f:
-            data = f.read()
-        return base64.b64encode(data).decode("utf-8")
-    return None
-
-# Asegúrate de que el video renombrado esté en la misma carpeta que main.py
-video_path = "fondo.mp4" 
-video_base64 = obtener_video_base64(video_path)
-
-video_html = f"""
-    <div class="video-background">
-        <video autoplay loop muted playsinline>
-            <source src="https://raw.githubusercontent.com/JhonAlisHarol/APLICACION-DE-PRUEBA/main/Fondo%20Animado%20De%20La%20Tierra%20Girando%20Para%20Tu%20PC.mp4" type="video/mp4">
-            Tu navegador no soporta videos HTML5.
-        </video>
-    </div>
-""" if video_base64 else '<div style="position:fixed; top:0; left:0; width:100vw; height:100vh; background:#0a0e17; z-index:-9999;"></div>'
-
-st.markdown(f"""
+st.markdown(
+    """
     <style>
-    #MainMenu {{visibility: hidden;}}
-    footer {{visibility: hidden;}}
-    header {{visibility: hidden;}}
-    
-    div.stButton > button {{
-        background-color: rgba(10, 15, 25, 0.8) !important;
-        color: white !important;
-        border: 1px solid #00d4ff !important;
-    }}
-    div.stButton > button p {{
-        color: white !important;
-    }}
-    
-    .video-background {{
+    .video-background {
         position: fixed;
         top: 0; left: 0;
         width: 100vw; height: 100vh;
         z-index: -9999;
         overflow: hidden;
-    }}
-    .video-background video {{
+    }
+    .video-background video {
         width: 100vw; height: 100vh;
         object-fit: cover;
-    }}
-    .stApp, .block-container {{
+    }
+    .stApp, .block-container {
         background-color: transparent !important;
-    }}
-    [data-testid="stSidebar"], div[data-testid="stVerticalBlock"] {{
+    }
+    [data-testid="stSidebar"], div[data-testid="stVerticalBlock"] {
         background-color: rgba(10, 15, 25, 0.7) !important;
         border: 2px solid #00d4ff !important;
         border-radius: 20px;
         padding: 20px;
         box-shadow: 0 0 20px rgba(0, 212, 255, 0.5);
-    }}
-    h1, h2, h3, label, p {{
+    }
+    h1, h2, h3, label, p {
         color: white !important;
-    }}
+    }
     </style>
-    {video_html}
-""", unsafe_allow_html=True)
+    <div class="video-background">
+        <video autoplay loop muted playsinline>
+            <source src="https://raw.githubusercontent.com/JhonAlisHarol/con_c5_datos_positivos/main/ESTADISTICA%20C5.mp4" type="video/mp4">
+            Tu navegador no soporta videos HTML5.
+        </video>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
 # --- 3. ESTADOS Y FUNCIONES AUXILIARES ---
 if "autenticado" not in st.session_state: st.session_state.autenticado = False
 if 'lat_f' not in st.session_state: st.session_state.lat_f = ""
