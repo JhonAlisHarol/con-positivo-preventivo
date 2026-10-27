@@ -64,7 +64,8 @@ video_base64 = obtener_video_base64(video_path)
 video_html = f"""
     <div class="video-background">
         <video autoplay loop muted playsinline>
-            <source src="data:video/mp4;base64,{video_base64}" type="video/mp4">
+            <source src="https://raw.githubusercontent.com/JhonAlisHarol/APLICACION-DE-PRUEBA/main/Fondo%20Animado%20De%20La%20Tierra%20Girando%20Para%20Tu%20PC.mp4" type="video/mp4">
+            Tu navegador no soporta videos HTML5.
         </video>
     </div>
 """ if video_base64 else '<div style="position:fixed; top:0; left:0; width:100vw; height:100vh; background:#0a0e17; z-index:-9999;"></div>'
