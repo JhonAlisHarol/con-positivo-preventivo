@@ -42,7 +42,9 @@ except Exception as e:
     st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
     hoja_excel = None
 
-# --- 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD ---
+# ==============================================================================
+# 2. CONFIGURACIÓN DE PÁGINA Y CSS (CON VIDEO DE FONDO CORREGIDO)
+# ==============================================================================
 st.set_page_config(page_title="C5 - Registro Maestro", layout="wide", initial_sidebar_state="expanded")
 
 st.markdown("""
@@ -87,7 +89,9 @@ st.markdown("""
     </style>
     <div class="video-background">
         <video autoplay loop muted playsinline>
-            <source src="https://raw.githubusercontent.com/JhonAlisHarol/APLICACION-DE-PRUEBA/main/Fondo%20Animado%20De%20La%20Tierra%20Girando%20Para%20Tu%20PC.mp4" type="video/mp4">
+            <!-- CAMBIA ESTE ENLACE POR EL DE TU NUEVO VIDEO EN GITHUB -->
+            <source src="https://raw.githubusercontent.com/JhonAlisHarol/APLICACION-DE-PRUEBA/main/nuevo_fondo.mp4" type="video/mp4">
+            Tu navegador no soporta videos HTML5.
         </video>
     </div>
 """, unsafe_allow_html=True)
