@@ -329,16 +329,23 @@ else:
         
         t_inicial = c3.time_input("HORA.INICIAL", value=parse_time(datos_cargados.get("T_INICIAL")), step=60)
         h_despacho = c3.time_input("HORA.DESPACHO", value=parse_time(datos_cargados.get("H_DESPACHO")), step=60)
+        
+        # 1. Varianza Despacho: desde Hora Inicial hasta Despacho
         v_despacho = calcular_minutos(t_inicial, h_despacho)
+        
         camara_id = c3.text_input("CAMARA/ID", value=datos_cargados.get("CAMARA_ID", ""))
         c3.number_input("V. DESPACHO (min)", value=v_despacho, disabled=True)
         
         h_atencion = c4.time_input("HORA.ATENCIÓN", value=parse_time(datos_cargados.get("H_ATENCION")), step=60)
-        v_atencion = calcular_minutos(t_inicial, h_atencion)
+        
+        # 2. Varianza Atención: desde Hora de Despacho hasta la Atención
+        v_atencion = calcular_minutos(h_despacho, h_atencion)
         c4.number_input("V. ATENCIÓN (min)", value=v_atencion, disabled=True)
         
         h_cierre = c4.time_input("HORA.CIERRE", value=parse_time(datos_cargados.get("H_CIERRE")), step=60)
-        v_cierre = calcular_minutos(t_inicial, h_cierre)
+        
+        # 3. Varianza Cierre: desde Hora de Atención hasta el Cierre
+        v_cierre = calcular_minutos(h_atencion, h_cierre)
         c4.number_input("V. CIERRE (min)", value=v_cierre, disabled=True)
 
         st.subheader("📋 Registros de Incidentes")
