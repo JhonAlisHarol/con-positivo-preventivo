@@ -152,7 +152,7 @@ def pantalla_login():
     st.markdown('<p class="author">DESARROLLADO POR: [CABO 1° ELMER RODRIGUEZ]</p>', unsafe_allow_html=True)
 
     usuarios_permitidos = {
-        "JAVIER GONZALEZ": "12345678",
+        "JAVIER GONZALEZ": "25720",
         "ALISJHON": "199432",
         "CONC5": "CONC505", "CORCOLON": "CORCOLC3", "COMDA": "COMDA2027"
     }
