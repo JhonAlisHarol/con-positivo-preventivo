@@ -294,7 +294,8 @@ else:
     folium.TileLayer(tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', attr='Google', name='Hybrid').add_to(m)
     m.add_child(folium.LatLngPopup())
 
-    map_data = st_folium(m, height=500, width=1400, key=f"map_{st.session_state.modo_pantalla}")
+    # OPTIMIZACIÓN: returned_objects evita que el mapa parpadee al hacer zoom
+    map_data = st_folium(m, height=500, width=1400, key=f"map_{st.session_state.modo_pantalla}", returned_objects=["last_clicked"])
 
     if map_data and map_data.get('last_clicked'):
         lat_click = map_data['last_clicked']['lat']
