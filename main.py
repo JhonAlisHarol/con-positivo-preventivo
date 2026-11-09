@@ -2,10 +2,12 @@ import streamlit as st
 import pandas as pd
 import folium
 from streamlit_folium import st_folium
-from datetime import datetime, date, time
+from datetime import datetime, date, time, timedelta
 import pytz
 from supabase import create_client
 import base64
+import os
+import re
 
 # --- NUEVAS IMPORTACIONES PARA GOOGLE SHEETS ---
 import gspread
@@ -46,9 +48,6 @@ except Exception as e:
 # 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (VIDEO LOCAL EN BASE64)
 # ==============================================================================
 st.set_page_config(page_title="C5 - Registro Maestro", layout="wide", initial_sidebar_state="expanded")
-
-import os
-import base64
 
 def obtener_video_base64(ruta_video):
     if os.path.exists(ruta_video):
@@ -119,6 +118,7 @@ st.markdown(
     """,
     unsafe_allow_html=True
 )
+
 # --- 3. ESTADOS Y FUNCIONES AUXILIARES ---
 if "autenticado" not in st.session_state: st.session_state.autenticado = False
 if 'lat_f' not in st.session_state: st.session_state.lat_f = ""
@@ -126,8 +126,11 @@ if 'lon_f' not in st.session_state: st.session_state.lon_f = ""
 if 'modo_pantalla' not in st.session_state: st.session_state.modo_pantalla = "NUEVO"
 
 def calcular_minutos(t_inicio, t_evento):
+    if not t_inicio or not t_evento: return 0
     d1 = datetime.combine(date.today(), t_inicio)
     d2 = datetime.combine(date.today(), t_evento)
+    if d2 < d1: # Manejo de casos que cruzan la medianoche
+        d2 += timedelta(days=1)
     return round((d2 - d1).total_seconds() / 60, 2)
 
 def obtener_indice(lista, valor):
@@ -136,10 +139,16 @@ def obtener_indice(lista, valor):
     except ValueError:
         return 0
 
-def parse_time(time_str):
-    if not time_str or time_str == "None": return datetime.now().time()
-    try: return datetime.strptime(time_str[:8], "%H:%M:%S").time()
-    except: return datetime.now().time()
+def validar_hora(hora_str):
+    """Valida formato manual HH:MM"""
+    if not hora_str: return False
+    return bool(re.match(r'^([01]\d|2[0-3]):([0-5]\d)$', hora_str))
+
+def time_to_str(time_str):
+    """Extrae el formato HH:MM desde la BD y retorna en blanco si no existe."""
+    if not time_str or time_str == "None": return ""
+    try: return time_str[:5]
+    except: return ""
 
 def parse_date(date_str):
     if not date_str or date_str == "None": return date.today()
@@ -175,6 +184,11 @@ if not st.session_state.autenticado:
 else:
     st.markdown('<p class="author">DESARROLLADO POR: [CABO 1° ELMER RODRIGUEZ]</p>', unsafe_allow_html=True)  
     st.title("🛡️ REGISTROS DE INCIDENTES DEL C.O.N - C5")
+    
+    # MENSAJE DE ÉXITO POST-GUARDADO / REINICIO DE FORMULARIO
+    if "mensaje_exito" in st.session_state:
+        st.success(st.session_state.mensaje_exito)
+        del st.session_state.mensaje_exito
     
     # --- LISTAS MAESTRAS COMPLETAS ---
     lista_provincias = ["SELECCIONAR", "BOCAS DEL TORO", "COCLÉ", "COLÓN", "CHIRIQUÍ", "DARIÉN", "HERRERA", "LOS SANTOS", "PANAMÁ", "VERAGUAS", "PANAMÁ OESTE", "COMARCA GUNA YALA", "COMARCA EMBERÁ-WOUNAAN", "COMARCA NGÄBE-BUGLÉ", "COMARCA NASO TJËR DI"]
@@ -215,7 +229,6 @@ else:
             if st.button("📝 Nuevo", use_container_width=True):
                 st.session_state.modo_pantalla = "NUEVO"
                 st.session_state.caso_editar = None
-                # Agregamos estas dos líneas para limpiar las coordenadas guardadas
                 st.session_state.lat_f = ""
                 st.session_state.lon_f = ""
                 st.rerun()
@@ -254,15 +267,12 @@ else:
                         st.error(f"Error: {e}")
         
         with col_preview:
-            # Título único con el tamaño de letra correcto
             st.markdown('<p style="font-size: 14px; font-weight: 600; color: white; margin-bottom: 6px;">📄 Reporte / Narrativa Original del Caso</p>', unsafe_allow_html=True)
             
-            # Extraemos la narrativa del caso cargado en memoria de forma automática
             narrativa_previa = ""
             if st.session_state.get('caso_editar'):
                 narrativa_previa = st.session_state.caso_editar.get("NARRATIVA", "")
             
-            # Contenedor limpio y estático de solo lectura
             st.markdown(
                 f"""
                 <div style="background-color: rgba(15, 23, 42, 0.6); border: 1px solid rgba(0, 212, 255, 0.3); border-radius: 8px; padding: 10px; color: #cbd5e1; font-size: 13px; height: 110px; overflow-y: auto;">
@@ -280,15 +290,11 @@ else:
     folium.TileLayer(tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', attr='Google', name='Hybrid').add_to(m)
     m.add_child(folium.LatLngPopup())
 
-    # Añadir una key dinámica según el modo evita que el mapa colapse visualmente
     map_data = st_folium(m, height=500, width=1400, key=f"map_{st.session_state.modo_pantalla}")
 
-    # Solo actualizar las coordenadas si el clic es real y no centro por defecto
     if map_data and map_data.get('last_clicked'):
         lat_click = map_data['last_clicked']['lat']
         lng_click = map_data['last_clicked']['lng']
-
-        #Filtramos las coordenadas por defecto [8.9824, -79.5199]
         if lat_click != 8.9824 and lng_click != -79.5199:
             st.session_state.lat_f = lat_click
             st.session_state.lon_f = lng_click
@@ -306,7 +312,8 @@ else:
     modo = st.radio("SELECCIONE EL TIPO DE REGISTRO:", ["PREVENTIVO", "POSITIVO"], index=idx_modo, horizontal=True)
     st.divider()
 
-    with st.form("registro_maestro_total", clear_on_submit=False):
+    # IMPORTANTE: clear_on_submit=True vacía los campos tras guardar correctamente
+    with st.form("registro_maestro_total", clear_on_submit=True):
         st.subheader("📍 Ubicación y Recursos")
         col_loc1, col_loc2, col_loc3 = st.columns(3)
         provincia = col_loc1.selectbox("PROVINCIA", lista_provincias, index=obtener_indice(lista_provincias, datos_cargados.get("PROVINCIA")))
@@ -327,24 +334,25 @@ else:
         canal = c2.selectbox("CANAL DE ENTRADA", ["SELECCIONAR", "BOTÓN DE PÁNICO", "CLL-104", "ENLACE BCBPM", "ENLACE DIIP", "ENLACE DIP", "ENLACE DOT", "ENLACE MIBUS", "ENLACE MIGRACIÓN", "ENLACE MUPA", "ENLACE SENAFRONT CARIBE", "ENLACE SENAFRONT OCCIDENTAL", "ENLACE SENAFRONT ORIENTAL", "ENLACE SENAFRONT PMA. ESTE", "ENLACE SENAN", "OTRAS FUENTES", "RADIO FRECUENCIA", "VIDEO VIGILANCIA"], index=obtener_indice(["SELECCIONAR", "BOTÓN DE PÁNICO", "CLL-104", "ENLACE BCBPM", "ENLACE DIIP", "ENLACE DIP", "ENLACE DOT", "ENLACE MIBUS", "ENLACE MIGRACIÓN", "ENLACE MUPA", "ENLACE SENAFRONT CARIBE", "ENLACE SENAFRONT OCCIDENTAL", "ENLACE SENAFRONT ORIENTAL", "ENLACE SENAFRONT PMA. ESTE", "ENLACE SENAN", "OTRAS FUENTES", "RADIO FRECUENCIA", "VIDEO VIGILANCIA"], datos_cargados.get("CANAL_ENTRADA")))
         unidad_despacho = c2.selectbox("UNIDAD DE DESPACHO", lista_personal, index=obtener_indice(lista_personal, datos_cargados.get("UNIDAD_DESPACHO")))
         
-        t_inicial = c3.time_input("HORA.INICIAL", value=parse_time(datos_cargados.get("T_INICIAL")), step=60)
-        h_despacho = c3.time_input("HORA.DESPACHO", value=parse_time(datos_cargados.get("H_DESPACHO")), step=60)
+        # --- HORAS MANUALES ---
+        t_inicial_str = c3.text_input("HORA.INICIAL (HH:MM)", value=time_to_str(datos_cargados.get("T_INICIAL")), placeholder="Ej: 14:30")
+        h_despacho_str = c3.text_input("HORA.DESPACHO (HH:MM)", value=time_to_str(datos_cargados.get("H_DESPACHO")), placeholder="Ej: 14:35")
         
-        # 1. Varianza Despacho: desde Hora Inicial hasta Despacho
+        t_inicial = datetime.strptime(t_inicial_str, "%H:%M").time() if validar_hora(t_inicial_str) else None
+        h_despacho = datetime.strptime(h_despacho_str, "%H:%M").time() if validar_hora(h_despacho_str) else None
+        
         v_despacho = calcular_minutos(t_inicial, h_despacho)
-        
         camara_id = c3.text_input("CAMARA/ID", value=datos_cargados.get("CAMARA_ID", ""))
         c3.number_input("V. DESPACHO (min)", value=v_despacho, disabled=True)
         
-        h_atencion = c4.time_input("HORA.ATENCIÓN", value=parse_time(datos_cargados.get("H_ATENCION")), step=60)
+        h_atencion_str = c4.text_input("HORA.ATENCIÓN (HH:MM)", value=time_to_str(datos_cargados.get("H_ATENCION")), placeholder="Ej: 14:45")
+        h_cierre_str = c4.text_input("HORA.CIERRE (HH:MM)", value=time_to_str(datos_cargados.get("H_CIERRE")), placeholder="Ej: 15:00")
         
-        # 2. Varianza Atención: desde Hora de Despacho hasta la Atención
+        h_atencion = datetime.strptime(h_atencion_str, "%H:%M").time() if validar_hora(h_atencion_str) else None
+        h_cierre = datetime.strptime(h_cierre_str, "%H:%M").time() if validar_hora(h_cierre_str) else None
+        
         v_atencion = calcular_minutos(h_despacho, h_atencion)
         c4.number_input("V. ATENCIÓN (min)", value=v_atencion, disabled=True)
-        
-        h_cierre = c4.time_input("HORA.CIERRE", value=parse_time(datos_cargados.get("H_CIERRE")), step=60)
-        
-        # 3. Varianza Cierre: desde Hora de Atención hasta el Cierre
         v_cierre = calcular_minutos(h_atencion, h_cierre)
         c4.number_input("V. CIERRE (min)", value=v_cierre, disabled=True)
 
@@ -384,7 +392,6 @@ else:
         narrativa = st.text_input("REPORTE/NARRATIVA", value=datos_cargados.get("NARRATIVA", ""))
         link_video = st.text_input("ENLACE DE VÍDEO", value=datos_cargados.get("LINK_VIDEO", ""))
         
-        # BOTÓN DINÁMICO
         texto_boton = "💾 Actualizar Cambios" if st.session_state.modo_pantalla == "EDICION" and st.session_state.get('caso_editar') else "Guardar Registro"
         submitted = st.form_submit_button(texto_boton)
         
@@ -399,6 +406,13 @@ else:
             if unidad_vv == "SELECCIONAR": campos_faltantes.append("Unidad VV/104")
             if canal == "SELECCIONAR": campos_faltantes.append("Canal de Entrada")
             if unidad_despacho == "SELECCIONAR": campos_faltantes.append("Unidad de Despacho")
+            
+            # Validación de formato manual
+            if not validar_hora(t_inicial_str): campos_faltantes.append("Formato Hora Inicial (Use HH:MM)")
+            if not validar_hora(h_despacho_str): campos_faltantes.append("Formato Hora Despacho (Use HH:MM)")
+            if not validar_hora(h_atencion_str): campos_faltantes.append("Formato Hora Atención (Use HH:MM)")
+            if not validar_hora(h_cierre_str): campos_faltantes.append("Formato Hora Cierre (Use HH:MM)")
+            
             if tipo_inc == "SELECCIONAR": campos_faltantes.append("Tipo de Incidente")
             if subtipo_inc == "SELECCIONAR": campos_faltantes.append("Subtipo de Incidente")
             if not camara_id.strip(): campos_faltantes.append("ID Cámara")
@@ -412,7 +426,7 @@ else:
                 if p1 == "SELECCIONAR": campos_faltantes.append("P1")
             
             if campos_faltantes:
-                st.error(f"❌ Faltan datos obligatorios: {', '.join(campos_faltantes)}")
+                st.error(f"❌ Faltan datos o formatos erróneos: {', '.join(campos_faltantes)}")
             else:
                 paquete_datos = {
                     "MODO": modo, "FECHA_EVENTO": str(fecha),
@@ -432,121 +446,70 @@ else:
                 
                 try:
                     if st.session_state.modo_pantalla == "NUEVO" or not st.session_state.get('caso_editar'):
-                        # Se registra fecha y hora exacta
                         paquete_datos["FECHA_HORA"] = datetime.now(pytz.timezone('America/Panama')).strftime("%Y-%m-%d %H:%M:%S")
                         
-                        # Guardar en Supabase y obtener el ID recién creado
                         respuesta = supabase.table("con_c5_datos_positivos").insert(paquete_datos).execute()
                         nuevo_id = respuesta.data[0]['id']
                         
-                        # --- NUEVO: GUARDAR EN GOOGLE SHEETS DE FORMA SIMULTÁNEA ---
                         datos_excel = [
-                            nuevo_id, # Columna A: Usa el mismo ID exacto de Supabase
-                            paquete_datos["FECHA_HORA"], # B
-                            paquete_datos["MODO"], # C
-                            paquete_datos["FECHA_EVENTO"], # D
-                            paquete_datos["PROVINCIA"], # E
-                            paquete_datos["DISTRITO"], # F
-                            paquete_datos["CORREGIMIENTO"], # G
-                            paquete_datos["REFERENCIA"], # H
-                            paquete_datos["ZP_POLICIAL"], # I
-                            paquete_datos["RECURSOS"], # J
-                            paquete_datos["CENTRO_DE_MANDO"], # K
-                            paquete_datos["UNIDAD_VV"], # L
-                            paquete_datos["CANAL_ENTRADA"], # M
-                            paquete_datos["UNIDAD_DESPACHO"], # N
-                            paquete_datos["T_INICIAL"], # O
-                            paquete_datos["H_DESPACHO"], # P
-                            paquete_datos["VARIANZA_DESPACHO"], # Q
-                            paquete_datos["CAMARA_ID"], # R
-                            paquete_datos["H_ATENCION"], # S
-                            paquete_datos["VARIANZA_ATENCION"], # T
-                            paquete_datos["H_CIERRE"], # U
-                            paquete_datos["VARIANZA_CIERRE"], # V
-                            paquete_datos["TIPO_INCIDENTE"], # W
-                            paquete_datos["SUBTIPO_INCIDENTE"], # X
-                            paquete_datos["CIERRE_TIPO"], # Y
-                            paquete_datos["CIERRE_SUBTIPO"], # Z
-                            paquete_datos["P1"], # AA
-                            paquete_datos["P2"], # AB
-                            paquete_datos["P3"], # AC
-                            paquete_datos["P4"], # AD
-                            paquete_datos["P5"], # AE
-                            paquete_datos["P6"], # AF
-                            paquete_datos["NARRATIVA"], # AG
-                            paquete_datos["LINK_VIDEO"], # AH
-                            paquete_datos["LATITUD"], # AI
-                            paquete_datos["LONGITUD"], # AJ
-                            paquete_datos["VEHICULOS_VERIFICADOS"], # AK
-                            paquete_datos["PERSONAS_VERIFICADAS"] # AL
+                            nuevo_id, paquete_datos["FECHA_HORA"], paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
+                            paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
+                            paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
+                            paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
+                            paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
+                            paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
+                            paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
+                            paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
+                            paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
+                            paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
+                            paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
+                            paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
                         ]
                         hoja_excel.append_row(datos_excel)
-                        # -------------------------------------------------------------
                         
-                        st.success("✔️ Registro NUEVO guardado con éxito en Supabase y Google Sheets.")
+                        # --- LIMPIEZA AUTOMÁTICA NUEVO ---
+                        st.session_state.mensaje_exito = "✔️ Registro NUEVO guardado con éxito en Supabase y Google Sheets."
+                        st.session_state.lat_f = ""
+                        st.session_state.lon_f = ""
+                        st.session_state.caso_editar = None
+                        st.rerun() # Fuerza a redibujar todo en blanco
                     else:
                         id_caso = st.session_state.caso_editar['id']
                         fecha_hora_orig = st.session_state.caso_editar.get('FECHA_HORA', '')
                         
-                        # 1. Al editar, se actualiza en Supabase
                         supabase.table("con_c5_datos_positivos").update(paquete_datos).eq("id", id_caso).execute()
                         
-                        # 2. Buscar y actualizar en Google Sheets
                         try:
-                            # Busca el ID exacto en la Columna 1 (A)
                             celda = hoja_excel.find(str(id_caso), in_column=1)
-                            
                             if celda:
                                 fila = celda.row
                                 datos_excel_edit = [
-                                    id_caso, # A
-                                    fecha_hora_orig, # B
-                                    paquete_datos["MODO"], # C
-                                    paquete_datos["FECHA_EVENTO"], # D
-                                    paquete_datos["PROVINCIA"], # E
-                                    paquete_datos["DISTRITO"], # F
-                                    paquete_datos["CORREGIMIENTO"], # G
-                                    paquete_datos["REFERENCIA"], # H
-                                    paquete_datos["ZP_POLICIAL"], # I
-                                    paquete_datos["RECURSOS"], # J
-                                    paquete_datos["CENTRO_DE_MANDO"], # K
-                                    paquete_datos["UNIDAD_VV"], # L
-                                    paquete_datos["CANAL_ENTRADA"], # M
-                                    paquete_datos["UNIDAD_DESPACHO"], # N
-                                    paquete_datos["T_INICIAL"], # O
-                                    paquete_datos["H_DESPACHO"], # P
-                                    paquete_datos["VARIANZA_DESPACHO"], # Q
-                                    paquete_datos["CAMARA_ID"], # R
-                                    paquete_datos["H_ATENCION"], # S
-                                    paquete_datos["VARIANZA_ATENCION"], # T
-                                    paquete_datos["H_CIERRE"], # U
-                                    paquete_datos["VARIANZA_CIERRE"], # V
-                                    paquete_datos["TIPO_INCIDENTE"], # W
-                                    paquete_datos["SUBTIPO_INCIDENTE"], # X
-                                    paquete_datos["CIERRE_TIPO"], # Y
-                                    paquete_datos["CIERRE_SUBTIPO"], # Z
-                                    paquete_datos["P1"], # AA
-                                    paquete_datos["P2"], # AB
-                                    paquete_datos["P3"], # AC
-                                    paquete_datos["P4"], # AD
-                                    paquete_datos["P5"], # AE
-                                    paquete_datos["P6"], # AF
-                                    paquete_datos["NARRATIVA"], # AG
-                                    paquete_datos["LINK_VIDEO"], # AH
-                                    paquete_datos["LATITUD"], # AI
-                                    paquete_datos["LONGITUD"], # AJ
-                                    paquete_datos["VEHICULOS_VERIFICADOS"], # AK
-                                    paquete_datos["PERSONAS_VERIFICADAS"] # AL
+                                    id_caso, fecha_hora_orig, paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
+                                    paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
+                                    paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
+                                    paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
+                                    paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
+                                    paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
+                                    paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
+                                    paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
+                                    paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
+                                    paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
+                                    paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
+                                    paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
                                 ]
-                                # Sobrescribe la fila encontrada con los nuevos datos
                                 hoja_excel.update(range_name=f'A{fila}:AL{fila}', values=[datos_excel_edit])
-                                st.success(f"✔️ Registro {id_caso} ACTUALIZADO con éxito en Supabase y Google Sheets.")
+                                
+                                # --- LIMPIEZA AUTOMÁTICA EDICIÓN ---
+                                st.session_state.mensaje_exito = f"✔️ Registro {id_caso} ACTUALIZADO con éxito en Supabase y Google Sheets."
                             else:
-                                st.warning(f"✔️ Actualizado en Supabase, pero el ID {id_caso} no se encontró en Excel.")
+                                st.session_state.mensaje_exito = f"✔️ Actualizado en Supabase. (Advertencia: ID {id_caso} no encontrado en Excel)."
                         except Exception as e:
-                            st.error(f"Se actualizó en Supabase, pero hubo un error en Excel: {e}")
-                            
+                            st.session_state.mensaje_exito = f"⚠️ Actualizado en Supabase, pero hubo un error en Excel: {e}"
+                        
+                        st.session_state.lat_f = ""
+                        st.session_state.lon_f = ""
                         st.session_state.caso_editar = None
+                        st.rerun() # Limpia completamente el modo edición
                         
                 except Exception as e:
                     st.error(f"Error al guardar: {e}")
