@@ -23,32 +23,26 @@ def init_connection():
 
 supabase = init_connection()
 
-# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS (CON PROTECCIÓN ANTI-CAÍDAS) ---
+# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS (CONFIGURACIÓN ORIGINAL) ---
 @st.cache_resource
 def init_gspread():
-    try:
-        scopes = [
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive"
-        ]
-        credenciales_secretas = st.secrets["gcp_service_account"]
-        credentials = Credentials.from_service_account_info(
-            credenciales_secretas,
-            scopes=scopes
-        )
-        return gspread.authorize(credentials)
-    except Exception as e:
-        # Evita que la app colapse si no encuentra el archivo secrets.toml localmente
-        return None
+    scopes = [
+        "https://www.googleapis.com/auth/spreadsheets",
+        "https://www.googleapis.com/auth/drive"
+    ]
+    credenciales_secretas = st.secrets["gcp_service_account"]
+    credentials = Credentials.from_service_account_info(
+        credenciales_secretas,
+        scopes=scopes
+    )
+    return gspread.authorize(credentials)
 
 gc = init_gspread()
-hoja_excel = None
-
-if gc:
-    try:
-        hoja_excel = gc.open("Incidentes Positivos").worksheet("REGISTRO_MAESTRO_C5")
-    except Exception as e:
-        st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
+try:
+    hoja_excel = gc.open("Incidentes Positivos").worksheet("REGISTRO_MAESTRO_C5")
+except Exception as e:
+    st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
+    hoja_excel = None
 
 # ==============================================================================
 # 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (VIDEO LOCAL EN BASE64)
@@ -131,6 +125,9 @@ if 'lat_f' not in st.session_state: st.session_state.lat_f = ""
 if 'lon_f' not in st.session_state: st.session_state.lon_f = ""
 if 'modo_pantalla' not in st.session_state: st.session_state.modo_pantalla = "NUEVO"
 
+# --- LLAVE DINÁMICA PARA REINICIAR EL FORMULARIO SÓLO CUANDO HAY ÉXITO ---
+if 'form_key' not in st.session_state: st.session_state.form_key = 0
+
 def calcular_minutos(t_inicio, t_evento):
     if not t_inicio or not t_evento: return 0
     d1 = datetime.combine(date.today(), t_inicio)
@@ -148,8 +145,7 @@ def obtener_indice(lista, valor):
 def validar_hora(hora_str):
     """Valida formato manual HH:MM estrictamente con los dos puntos"""
     if not hora_str: return False
-    if ":" not in hora_str: return False # RECHAZA SI NO TIENE LOS DOS PUNTOS
-    # Valida que sean números válidos para horas (00 a 23) y minutos (00 a 59)
+    if ":" not in hora_str: return False 
     return bool(re.match(r'^([01]\d|2[0-3]):([0-5]\d)$', hora_str.strip()))
 
 def time_to_str(time_str):
@@ -320,8 +316,8 @@ else:
     modo = st.radio("SELECCIONE EL TIPO DE REGISTRO:", ["PREVENTIVO", "POSITIVO"], index=idx_modo, horizontal=True)
     st.divider()
 
-    # IMPORTANTE: clear_on_submit=True vacía los campos tras guardar correctamente
-    with st.form("registro_maestro_total", clear_on_submit=True):
+    # IMPORTANTE: clear_on_submit en FALSE para que no borre los datos al haber un error.
+    with st.form(f"registro_maestro_total_{st.session_state.form_key}", clear_on_submit=False):
         st.subheader("📍 Ubicación y Recursos")
         col_loc1, col_loc2, col_loc3 = st.columns(3)
         provincia = col_loc1.selectbox("PROVINCIA", lista_provincias, index=obtener_indice(lista_provincias, datos_cargados.get("PROVINCIA")))
@@ -459,71 +455,67 @@ else:
                         respuesta = supabase.table("con_c5_datos_positivos").insert(paquete_datos).execute()
                         nuevo_id = respuesta.data[0]['id']
                         
-                        if hoja_excel: # Solo intenta guardar en Excel si la conexión funcionó
-                            datos_excel = [
-                                nuevo_id, paquete_datos["FECHA_HORA"], paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
-                                paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
-                                paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
-                                paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
-                                paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
-                                paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
-                                paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
-                                paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
-                                paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
-                                paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
-                                paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
-                                paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
-                            ]
-                            hoja_excel.append_row(datos_excel)
-                            st.session_state.mensaje_exito = "✔️ Registro NUEVO guardado con éxito en Supabase y Google Sheets."
-                        else:
-                            st.session_state.mensaje_exito = "✔️ Registro NUEVO guardado en Supabase (Google Sheets omitido por falta de credenciales)."
-                            
+                        datos_excel = [
+                            nuevo_id, paquete_datos["FECHA_HORA"], paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
+                            paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
+                            paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
+                            paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
+                            paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
+                            paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
+                            paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
+                            paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
+                            paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
+                            paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
+                            paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
+                            paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
+                        ]
+                        hoja_excel.append_row(datos_excel)
+                        
                         # --- LIMPIEZA AUTOMÁTICA NUEVO ---
+                        st.session_state.mensaje_exito = "✔️ Registro NUEVO guardado con éxito en Supabase y Google Sheets."
                         st.session_state.lat_f = ""
                         st.session_state.lon_f = ""
                         st.session_state.caso_editar = None
-                        st.rerun() # Fuerza a redibujar todo en blanco
+                        st.session_state.form_key += 1 # AUMENTA LA LLAVE PARA FORZAR EL BORRADO
+                        st.rerun() 
                     else:
                         id_caso = st.session_state.caso_editar['id']
                         fecha_hora_orig = st.session_state.caso_editar.get('FECHA_HORA', '')
                         
                         supabase.table("con_c5_datos_positivos").update(paquete_datos).eq("id", id_caso).execute()
                         
-                        if hoja_excel:
-                            try:
-                                celda = hoja_excel.find(str(id_caso), in_column=1)
-                                if celda:
-                                    fila = celda.row
-                                    datos_excel_edit = [
-                                        id_caso, fecha_hora_orig, paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
-                                        paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
-                                        paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
-                                        paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
-                                        paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
-                                        paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
-                                        paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
-                                        paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
-                                        paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
-                                        paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
-                                        paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
-                                        paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
-                                    ]
-                                    hoja_excel.update(range_name=f'A{fila}:AL{fila}', values=[datos_excel_edit])
-                                    
-                                    # --- LIMPIEZA AUTOMÁTICA EDICIÓN ---
-                                    st.session_state.mensaje_exito = f"✔️ Registro {id_caso} ACTUALIZADO con éxito en Supabase y Google Sheets."
-                                else:
-                                    st.session_state.mensaje_exito = f"✔️ Actualizado en Supabase. (Advertencia: ID {id_caso} no encontrado en Excel)."
-                            except Exception as e:
-                                st.session_state.mensaje_exito = f"⚠️ Actualizado en Supabase, pero hubo un error en Excel: {e}"
-                        else:
-                            st.session_state.mensaje_exito = f"✔️ Actualizado en Supabase (Google Sheets omitido por falta de credenciales)."
+                        try:
+                            celda = hoja_excel.find(str(id_caso), in_column=1)
+                            if celda:
+                                fila = celda.row
+                                datos_excel_edit = [
+                                    id_caso, fecha_hora_orig, paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
+                                    paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
+                                    paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
+                                    paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
+                                    paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
+                                    paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
+                                    paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
+                                    paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
+                                    paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
+                                    paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
+                                    paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
+                                    paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
+                                ]
+                                hoja_excel.update(range_name=f'A{fila}:AL{fila}', values=[datos_excel_edit])
+                                
+                                # --- LIMPIEZA AUTOMÁTICA EDICIÓN ---
+                                st.session_state.mensaje_exito = f"✔️ Registro {id_caso} ACTUALIZADO con éxito en Supabase y Google Sheets."
+                            else:
+                                st.session_state.mensaje_exito = f"✔️ Actualizado en Supabase. (Advertencia: ID {id_caso} no encontrado en Excel)."
+                        except Exception as e:
+                            st.session_state.mensaje_exito = f"⚠️ Actualizado en Supabase, pero hubo un error en Excel: {e}"
                         
                         st.session_state.lat_f = ""
                         st.session_state.lon_f = ""
                         st.session_state.caso_editar = None
-                        st.rerun() # Limpia completamente el modo edición
+                        st.session_state.form_key += 1 # AUMENTA LA LLAVE PARA FORZAR EL BORRADO
+                        st.rerun() 
                         
                 except Exception as e:
                     st.error(f"Error al guardar: {e}")
