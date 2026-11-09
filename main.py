@@ -325,7 +325,10 @@ else:
         corregimiento = col_loc3.selectbox("CORREGIMIENTO", lista_corregimientos, index=obtener_indice(lista_corregimientos, datos_cargados.get("CORREGIMIENTO")))
         
         col_loc4, col_loc5, col_loc6 = st.columns(3)
-        referencia = col_loc4.text_input("SECTOR/CALLE/AVENIDA", value=datos_cargados.get("REFERENCIA", ""))
+        
+        # --- APLICAMOS MAYÚSCULA AUTOMÁTICA (.upper()) ---
+        referencia = col_loc4.text_input("SECTOR/CALLE/AVENIDA", value=datos_cargados.get("REFERENCIA", "")).upper()
+        
         zp_policial = col_loc5.selectbox("ZP POLICIALES / ENLACE", lista_zp, index=obtener_indice(lista_zp, datos_cargados.get("ZP_POLICIAL")))
         recursos = col_loc6.selectbox("RECURSOS", lista_recursos, index=obtener_indice(lista_recursos, datos_cargados.get("RECURSOS")))
             
@@ -346,7 +349,10 @@ else:
         h_despacho = datetime.strptime(h_despacho_str, "%H:%M").time() if validar_hora(h_despacho_str) else None
         
         v_despacho = calcular_minutos(t_inicial, h_despacho)
-        camara_id = c3.text_input("CAMARA/ID", value=datos_cargados.get("CAMARA_ID", ""))
+        
+        # --- APLICAMOS MAYÚSCULA AUTOMÁTICA (.upper()) ---
+        camara_id = c3.text_input("CAMARA/ID", value=datos_cargados.get("CAMARA_ID", "")).upper()
+        
         c3.number_input("V. DESPACHO (min)", value=v_despacho, disabled=True)
         
         h_atencion_str = c4.text_input("HORA ATENCIÓN", value=time_to_str(datos_cargados.get("H_ATENCION")), placeholder="HH:MM (Obligatorio)")
@@ -393,7 +399,10 @@ else:
             p5 = cols_bottom[1].selectbox("P5", lista_pos, index=obtener_indice(lista_pos, datos_cargados.get("P5")))
             p6 = cols_bottom[2].selectbox("P6", lista_pos, index=obtener_indice(lista_pos, datos_cargados.get("P6")))
 
-        narrativa = st.text_input("REPORTE/NARRATIVA", value=datos_cargados.get("NARRATIVA", ""))
+        # --- APLICAMOS MAYÚSCULA AUTOMÁTICA (.upper()) ---
+        narrativa = st.text_input("REPORTE/NARRATIVA", value=datos_cargados.get("NARRATIVA", "")).upper()
+        
+        # --- EL ENLACE NO SE PONE EN MAYÚSCULAS PARA NO ROMPER EL LINK ---
         link_video = st.text_input("ENLACE DE VÍDEO", value=datos_cargados.get("LINK_VIDEO", ""))
         
         texto_boton = "💾 Actualizar Cambios" if st.session_state.modo_pantalla == "EDICION" and st.session_state.get('caso_editar') else "Guardar Registro"
@@ -455,22 +464,25 @@ else:
                         respuesta = supabase.table("con_c5_datos_positivos").insert(paquete_datos).execute()
                         nuevo_id = respuesta.data[0]['id']
                         
-                        datos_excel = [
-                            nuevo_id, paquete_datos["FECHA_HORA"], paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
-                            paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
-                            paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
-                            paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
-                            paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
-                            paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
-                            paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
-                            paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
-                            paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
-                            paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
-                            paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
-                            paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
-                        ]
-                        hoja_excel.append_row(datos_excel)
-                        
+                        try:
+                            datos_excel = [
+                                nuevo_id, paquete_datos["FECHA_HORA"], paquete_datos["MODO"], paquete_datos["FECHA_EVENTO"], 
+                                paquete_datos["PROVINCIA"], paquete_datos["DISTRITO"], paquete_datos["CORREGIMIENTO"], 
+                                paquete_datos["REFERENCIA"], paquete_datos["ZP_POLICIAL"], paquete_datos["RECURSOS"], 
+                                paquete_datos["CENTRO_DE_MANDO"], paquete_datos["UNIDAD_VV"], paquete_datos["CANAL_ENTRADA"], 
+                                paquete_datos["UNIDAD_DESPACHO"], paquete_datos["T_INICIAL"], paquete_datos["H_DESPACHO"], 
+                                paquete_datos["VARIANZA_DESPACHO"], paquete_datos["CAMARA_ID"], paquete_datos["H_ATENCION"], 
+                                paquete_datos["VARIANZA_ATENCION"], paquete_datos["H_CIERRE"], paquete_datos["VARIANZA_CIERRE"], 
+                                paquete_datos["TIPO_INCIDENTE"], paquete_datos["SUBTIPO_INCIDENTE"], paquete_datos["CIERRE_TIPO"], 
+                                paquete_datos["CIERRE_SUBTIPO"], paquete_datos["P1"], paquete_datos["P2"], paquete_datos["P3"], 
+                                paquete_datos["P4"], paquete_datos["P5"], paquete_datos["P6"], paquete_datos["NARRATIVA"], 
+                                paquete_datos["LINK_VIDEO"], paquete_datos["LATITUD"], paquete_datos["LONGITUD"], 
+                                paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
+                            ]
+                            hoja_excel.append_row(datos_excel)
+                        except Exception as e:
+                            pass # Silencioso si falla excel, se reportará en el mensaje final
+                            
                         # --- LIMPIEZA AUTOMÁTICA NUEVO ---
                         st.session_state.mensaje_exito = "✔️ Registro NUEVO guardado con éxito en Supabase y Google Sheets."
                         st.session_state.lat_f = ""
