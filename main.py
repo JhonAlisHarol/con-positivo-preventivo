@@ -150,19 +150,19 @@ if 'ultimo_evento_act' not in st.session_state: st.session_state.ultimo_evento_a
 if 'tabla_edit_key' not in st.session_state: st.session_state.tabla_edit_key = 0
 
 ROLES_USUARIOS = {
-    "CONC5": "ADMINISTRADOR",
-    "CORCOLON": "ADMINISTRADOR",
-    "COMDA": "ADMINISTRADOR",
-    "JAVIER GONZALEZ": "ADMINISTRADOR",
     "ALISJHON": "ADMINISTRADOR",
-    "BLANER ARAUZ": "ADMINISTRADOR",
-    "ALEXA CABALLERO": "ADMINISTRADOR",
-    "EDGAR LARA": "ADMINISTRADOR",
-    "JONATHAN GONZALEZ": "ADMINISTRADOR",
-    "MERLY ALVAREZ": "ADMINISTRADOR",
-    "ROSA ESPINOZA": "ADMINISTRADOR",
-    "JONATHAN PINEDA": "ADMINISTRADOR",
-    "EINAR VARGAS": "ADMINISTRADOR",
+    "CONC5": "INVITADO",
+    "CORCOLON": "INVITADO",
+    "COMDA": "INVITADO",
+    "JAVIER GONZALEZ": "ADMINISTRADOR",
+    "BLANER ARAUZ": "INVITADO",
+    "ALEXA CABALLERO": "INVITADO",
+    "EDGAR LARA": "INVITADO",
+    "JONATHAN GONZALEZ": "INVITADO",
+    "MERLY ALVAREZ": "INVITADO",
+    "ROSA ESPINOZA": "INVITADO",
+    "JONATHAN PINEDA": "INVITADO",
+    "EINAR VARGAS": "INVITADO",
 }
 
 def obtener_rol_usuario(usuario):
