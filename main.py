@@ -232,6 +232,24 @@ def parse_date(date_str):
     try: return datetime.strptime(date_str, "%Y-%m-%d").date()
     except: return date.today()
 
+def cargar_todos_registros_supabase(filtro_modo="TODOS", filtro_id=""):
+    todos = []
+    paso = 1000
+    inicio = 0
+    while True:
+        q = supabase.table("con_c5_datos_positivos").select("*").order("id", desc=True)
+        if filtro_modo != "TODOS":
+            q = q.eq("MODO", filtro_modo)
+        if filtro_id.strip():
+            q = q.eq("id", filtro_id.strip())
+        res = q.range(inicio, inicio + paso - 1).execute()
+        lote = res.data or []
+        todos.extend(lote)
+        if len(lote) < paso or filtro_id.strip():
+            break
+        inicio += paso
+    return todos
+
 # --- 4. INTERFAZ DE LOGIN ---
 def pantalla_login():
     st.title("🔐 CENTRO DE OPERACION NACIONAL - C5")
@@ -669,10 +687,8 @@ else:
                 st.session_state.rol_actual = "INVITADO"
                 st.rerun()
 
-    # --- PESTAÑAS SUPERIORES: REGISTRO PRINCIPAL VS EDITAR REGISTRO COMPLETO ---
-    tab_registro, tab_tabla_completa = st.tabs(["📝 Registro Principal", "📊 Editar Registro Completo"])
-
-    with tab_registro:
+    # --- FUNCIÓN DEL REGISTRO PRINCIPAL ---
+    def render_registro_principal():
         datos_cargados = {}
         
         if st.session_state.modo_pantalla == "EDICION":
@@ -1113,24 +1129,18 @@ else:
                     except Exception as e:
                         st.error(f"Error al guardar: {e}")
 
-    # --- PESTAÑA: EDITAR REGISTRO COMPLETO ---
-    with tab_tabla_completa:
+    # --- FUNCIÓN DE EDITAR REGISTRO COMPLETO (SOLO ADMINISTRADOR) ---
+    def render_editar_registro_completo():
         st.subheader("📊 Editar Registro Completo")
         st.caption(f"Rol actual: **{st.session_state.rol_actual}** | Los cambios se sincronizan con Supabase (`con_c5_datos_positivos`) y Google Sheets (`REGISTRO_MAESTRO_C5`).")
 
         col_f1, col_f2, col_f3 = st.columns([1, 1, 1])
         filtro_modo = col_f1.selectbox("Filtrar por MODO:", ["TODOS", "PREVENTIVO", "POSITIVO"], key="flt_modo_tab")
         filtro_id = col_f2.text_input("Buscar por ID exacto:", key="flt_id_tab")
-        limite_filas = col_f3.selectbox("Cantidad de registros a cargar:", [50, 100, 250, 500], index=1, key="flt_lim_tab")
+        cantidad_sel = col_f3.selectbox("Cantidad de registros a cargar:", ["TODOS"], index=0, key="flt_lim_tab")
 
         try:
-            consulta = supabase.table("con_c5_datos_positivos").select("*").order("id", desc=True).limit(limite_filas)
-            if filtro_modo != "TODOS":
-                consulta = consulta.eq("MODO", filtro_modo)
-            if filtro_id.strip():
-                consulta = consulta.eq("id", filtro_id.strip())
-            res_tabla = consulta.execute()
-            filas_db = res_tabla.data or []
+            filas_db = cargar_todos_registros_supabase(filtro_modo=filtro_modo, filtro_id=filtro_id)
         except Exception as e:
             st.error(f"Error cargando registros desde Supabase: {e}")
             filas_db = []
@@ -1138,6 +1148,7 @@ else:
         if not filas_db:
             st.info("No hay registros encontrados con los filtros seleccionados.")
         else:
+            st.caption(f"Mostrando **{len(filas_db)}** registro(s) ({cantidad_sel}). Desplázate en la tabla para ver y editar todos los datos.")
             df_registros = pd.DataFrame(filas_db)
 
             orden_cols = [
@@ -1153,17 +1164,13 @@ else:
             cols_existentes = [c for c in orden_cols if c in df_registros.columns] + [c for c in df_registros.columns if c not in orden_cols]
             df_registros = df_registros[cols_existentes]
 
-            solo_lectura = not es_admin()
-            if solo_lectura:
-                st.warning("🔒 Modo **INVITADO**: Tienes vista de consulta; la edición y guardado en tabla está reservada para usuarios **ADMINISTRADOR**.")
-
             df_editado = st.data_editor(
                 df_registros,
                 key=f"editor_completo_{st.session_state.tabla_edit_key}",
                 use_container_width=True,
-                height=460,
+                height=520,
                 num_rows="fixed",
-                disabled=["id", "FECHA_HORA", "VARIANZA_DESPACHO", "VARIANZA_ATENCION", "VARIANZA_CIERRE"] if not solo_lectura else list(df_registros.columns),
+                disabled=["id", "FECHA_HORA", "VARIANZA_DESPACHO", "VARIANZA_ATENCION", "VARIANZA_CIERRE"],
                 column_config={
                     "id": st.column_config.NumberColumn("ID", disabled=True),
                     "FECHA_HORA": st.column_config.TextColumn("FECHA_HORA", disabled=True),
@@ -1173,99 +1180,108 @@ else:
                 }
             )
 
-            if not solo_lectura:
-                if st.button("💾 Guardar Cambios de la Tabla", type="primary", key="btn_guardar_tabla_completa"):
-                    actualizados = 0
-                    errores_fila = []
+            if st.button("💾 Guardar Cambios de la Tabla", type="primary", key="btn_guardar_tabla_completa"):
+                actualizados = 0
+                errores_fila = []
 
-                    for idx, fila_mod in df_editado.iterrows():
-                        fila_orig = df_registros.iloc[idx]
-                        if not fila_mod.equals(fila_orig):
-                            id_reg = fila_mod["id"]
-                            t_i = parse_time_safe(fila_mod.get("T_INICIAL"))
-                            h_d = parse_time_safe(fila_mod.get("H_DESPACHO"))
-                            h_a = parse_time_safe(fila_mod.get("H_ATENCION"))
-                            h_c = parse_time_safe(fila_mod.get("H_CIERRE"))
+                for idx, fila_mod in df_editado.iterrows():
+                    fila_orig = df_registros.iloc[idx]
+                    if not fila_mod.equals(fila_orig):
+                        id_reg = fila_mod["id"]
+                        t_i = parse_time_safe(fila_mod.get("T_INICIAL"))
+                        h_d = parse_time_safe(fila_mod.get("H_DESPACHO"))
+                        h_a = parse_time_safe(fila_mod.get("H_ATENCION"))
+                        h_c = parse_time_safe(fila_mod.get("H_CIERRE"))
 
-                            v_d = calcular_minutos(t_i, h_d)
-                            v_a = calcular_minutos(h_d, h_a)
-                            v_c = calcular_minutos(h_a, h_c)
+                        v_d = calcular_minutos(t_i, h_d)
+                        v_a = calcular_minutos(h_d, h_a)
+                        v_c = calcular_minutos(h_a, h_c)
 
-                            ref_val = str(fila_mod.get("REFERENCIA") or "").upper()
-                            cam_val = str(fila_mod.get("CAMARA_ID") or "").upper()
-                            nar_val = str(fila_mod.get("NARRATIVA") or "").upper()
-                            vid_val = str(fila_mod.get("LINK_VIDEO") or "")
+                        ref_val = str(fila_mod.get("REFERENCIA") or "").upper()
+                        cam_val = str(fila_mod.get("CAMARA_ID") or "").upper()
+                        nar_val = str(fila_mod.get("NARRATIVA") or "").upper()
+                        vid_val = str(fila_mod.get("LINK_VIDEO") or "")
 
-                            payload_upd = {
-                                "MODO": str(fila_mod.get("MODO") or "PREVENTIVO"),
-                                "FECHA_EVENTO": str(fila_mod.get("FECHA_EVENTO") or ""),
-                                "PROVINCIA": str(fila_mod.get("PROVINCIA") or "SELECCIONAR"),
-                                "DISTRITO": str(fila_mod.get("DISTRITO") or "SELECCIONAR"),
-                                "CORREGIMIENTO": str(fila_mod.get("CORREGIMIENTO") or "SELECCIONAR"),
-                                "REFERENCIA": ref_val,
-                                "ZP_POLICIAL": str(fila_mod.get("ZP_POLICIAL") or "SELECCIONAR"),
-                                "RECURSOS": str(fila_mod.get("RECURSOS") or "SELECCIONAR"),
-                                "CENTRO_DE_MANDO": str(fila_mod.get("CENTRO_DE_MANDO") or "SELECCIONAR"),
-                                "UNIDAD_VV": str(fila_mod.get("UNIDAD_VV") or "SELECCIONAR"),
-                                "CANAL_ENTRADA": str(fila_mod.get("CANAL_ENTRADA") or "SELECCIONAR"),
-                                "UNIDAD_DESPACHO": str(fila_mod.get("UNIDAD_DESPACHO") or "SELECCIONAR"),
-                                "T_INICIAL": str(t_i) if t_i else str(fila_mod.get("T_INICIAL") or ""),
-                                "H_DESPACHO": str(h_d) if h_d else str(fila_mod.get("H_DESPACHO") or ""),
-                                "CAMARA_ID": cam_val,
-                                "H_ATENCION": str(h_a) if h_a else str(fila_mod.get("H_ATENCION") or ""),
-                                "H_CIERRE": str(h_c) if h_c else str(fila_mod.get("H_CIERRE") or ""),
-                                "TIPO_INCIDENTE": str(fila_mod.get("TIPO_INCIDENTE") or "SELECCIONAR"),
-                                "SUBTIPO_INCIDENTE": str(fila_mod.get("SUBTIPO_INCIDENTE") or "SELECCIONAR"),
-                                "CIERRE_TIPO": str(fila_mod.get("CIERRE_TIPO") or "N/A"),
-                                "CIERRE_SUBTIPO": str(fila_mod.get("CIERRE_SUBTIPO") or "N/A"),
-                                "P1": str(fila_mod.get("P1") or "N/A"),
-                                "P2": str(fila_mod.get("P2") or "N/A"),
-                                "P3": str(fila_mod.get("P3") or "N/A"),
-                                "P4": str(fila_mod.get("P4") or "N/A"),
-                                "P5": str(fila_mod.get("P5") or "N/A"),
-                                "P6": str(fila_mod.get("P6") or "N/A"),
-                                "NARRATIVA": nar_val,
-                                "LINK_VIDEO": vid_val,
-                                "LATITUD": str(fila_mod.get("LATITUD") or ""),
-                                "LONGITUD": str(fila_mod.get("LONGITUD") or ""),
-                                "VARIANZA_DESPACHO": v_d,
-                                "VARIANZA_ATENCION": v_a,
-                                "VARIANZA_CIERRE": v_c,
-                                "VEHICULOS_VERIFICADOS": int(fila_mod.get("VEHICULOS_VERIFICADOS") or 0),
-                                "PERSONAS_VERIFICADAS": int(fila_mod.get("PERSONAS_VERIFICADAS") or 0),
-                            }
+                        payload_upd = {
+                            "MODO": str(fila_mod.get("MODO") or "PREVENTIVO"),
+                            "FECHA_EVENTO": str(fila_mod.get("FECHA_EVENTO") or ""),
+                            "PROVINCIA": str(fila_mod.get("PROVINCIA") or "SELECCIONAR"),
+                            "DISTRITO": str(fila_mod.get("DISTRITO") or "SELECCIONAR"),
+                            "CORREGIMIENTO": str(fila_mod.get("CORREGIMIENTO") or "SELECCIONAR"),
+                            "REFERENCIA": ref_val,
+                            "ZP_POLICIAL": str(fila_mod.get("ZP_POLICIAL") or "SELECCIONAR"),
+                            "RECURSOS": str(fila_mod.get("RECURSOS") or "SELECCIONAR"),
+                            "CENTRO_DE_MANDO": str(fila_mod.get("CENTRO_DE_MANDO") or "SELECCIONAR"),
+                            "UNIDAD_VV": str(fila_mod.get("UNIDAD_VV") or "SELECCIONAR"),
+                            "CANAL_ENTRADA": str(fila_mod.get("CANAL_ENTRADA") or "SELECCIONAR"),
+                            "UNIDAD_DESPACHO": str(fila_mod.get("UNIDAD_DESPACHO") or "SELECCIONAR"),
+                            "T_INICIAL": str(t_i) if t_i else str(fila_mod.get("T_INICIAL") or ""),
+                            "H_DESPACHO": str(h_d) if h_d else str(fila_mod.get("H_DESPACHO") or ""),
+                            "CAMARA_ID": cam_val,
+                            "H_ATENCION": str(h_a) if h_a else str(fila_mod.get("H_ATENCION") or ""),
+                            "H_CIERRE": str(h_c) if h_c else str(fila_mod.get("H_CIERRE") or ""),
+                            "TIPO_INCIDENTE": str(fila_mod.get("TIPO_INCIDENTE") or "SELECCIONAR"),
+                            "SUBTIPO_INCIDENTE": str(fila_mod.get("SUBTIPO_INCIDENTE") or "SELECCIONAR"),
+                            "CIERRE_TIPO": str(fila_mod.get("CIERRE_TIPO") or "N/A"),
+                            "CIERRE_SUBTIPO": str(fila_mod.get("CIERRE_SUBTIPO") or "N/A"),
+                            "P1": str(fila_mod.get("P1") or "N/A"),
+                            "P2": str(fila_mod.get("P2") or "N/A"),
+                            "P3": str(fila_mod.get("P3") or "N/A"),
+                            "P4": str(fila_mod.get("P4") or "N/A"),
+                            "P5": str(fila_mod.get("P5") or "N/A"),
+                            "P6": str(fila_mod.get("P6") or "N/A"),
+                            "NARRATIVA": nar_val,
+                            "LINK_VIDEO": vid_val,
+                            "LATITUD": str(fila_mod.get("LATITUD") or ""),
+                            "LONGITUD": str(fila_mod.get("LONGITUD") or ""),
+                            "VARIANZA_DESPACHO": v_d,
+                            "VARIANZA_ATENCION": v_a,
+                            "VARIANZA_CIERRE": v_c,
+                            "VEHICULOS_VERIFICADOS": int(fila_mod.get("VEHICULOS_VERIFICADOS") or 0),
+                            "PERSONAS_VERIFICADAS": int(fila_mod.get("PERSONAS_VERIFICADAS") or 0),
+                        }
 
-                            try:
-                                supabase.table("con_c5_datos_positivos").update(payload_upd).eq("id", id_reg).execute()
-                                if hoja_excel:
-                                    celda = hoja_excel.find(str(id_reg), in_column=1)
-                                    if celda:
-                                        fila_hoja = celda.row
-                                        datos_ex = [
-                                            id_reg, str(fila_mod.get("FECHA_HORA") or ""), payload_upd["MODO"], payload_upd["FECHA_EVENTO"],
-                                            payload_upd["PROVINCIA"], payload_upd["DISTRITO"], payload_upd["CORREGIMIENTO"],
-                                            payload_upd["REFERENCIA"], payload_upd["ZP_POLICIAL"], payload_upd["RECURSOS"],
-                                            payload_upd["CENTRO_DE_MANDO"], payload_upd["UNIDAD_VV"], payload_upd["CANAL_ENTRADA"],
-                                            payload_upd["UNIDAD_DESPACHO"], payload_upd["T_INICIAL"], payload_upd["H_DESPACHO"],
-                                            payload_upd["VARIANZA_DESPACHO"], payload_upd["CAMARA_ID"], payload_upd["H_ATENCION"],
-                                            payload_upd["VARIANZA_ATENCION"], payload_upd["H_CIERRE"], payload_upd["VARIANZA_CIERRE"],
-                                            payload_upd["TIPO_INCIDENTE"], payload_upd["SUBTIPO_INCIDENTE"], payload_upd["CIERRE_TIPO"],
-                                            payload_upd["CIERRE_SUBTIPO"], payload_upd["P1"], payload_upd["P2"], payload_upd["P3"],
-                                            payload_upd["P4"], payload_upd["P5"], payload_upd["P6"], payload_upd["NARRATIVA"],
-                                            payload_upd["LINK_VIDEO"], payload_upd["LATITUD"], payload_upd["LONGITUD"],
-                                            payload_upd["VEHICULOS_VERIFICADOS"], payload_upd["PERSONAS_VERIFICADAS"]
-                                        ]
-                                        hoja_excel.update(range_name=f'A{fila_hoja}:AL{fila_hoja}', values=[datos_ex])
-                                actualizados += 1
-                            except Exception as err_f:
-                                errores_fila.append(f"ID {id_reg}: {err_f}")
+                        try:
+                            supabase.table("con_c5_datos_positivos").update(payload_upd).eq("id", id_reg).execute()
+                            if hoja_excel:
+                                celda = hoja_excel.find(str(id_reg), in_column=1)
+                                if celda:
+                                    fila_hoja = celda.row
+                                    datos_ex = [
+                                        id_reg, str(fila_mod.get("FECHA_HORA") or ""), payload_upd["MODO"], payload_upd["FECHA_EVENTO"],
+                                        payload_upd["PROVINCIA"], payload_upd["DISTRITO"], payload_upd["CORREGIMIENTO"],
+                                        payload_upd["REFERENCIA"], payload_upd["ZP_POLICIAL"], payload_upd["RECURSOS"],
+                                        payload_upd["CENTRO_DE_MANDO"], payload_upd["UNIDAD_VV"], payload_upd["CANAL_ENTRADA"],
+                                        payload_upd["UNIDAD_DESPACHO"], payload_upd["T_INICIAL"], payload_upd["H_DESPACHO"],
+                                        payload_upd["VARIANZA_DESPACHO"], payload_upd["CAMARA_ID"], payload_upd["H_ATENCION"],
+                                        payload_upd["VARIANZA_ATENCION"], payload_upd["H_CIERRE"], payload_upd["VARIANZA_CIERRE"],
+                                        payload_upd["TIPO_INCIDENTE"], payload_upd["SUBTIPO_INCIDENTE"], payload_upd["CIERRE_TIPO"],
+                                        payload_upd["CIERRE_SUBTIPO"], payload_upd["P1"], payload_upd["P2"], payload_upd["P3"],
+                                        payload_upd["P4"], payload_upd["P5"], payload_upd["P6"], payload_upd["NARRATIVA"],
+                                        payload_upd["LINK_VIDEO"], payload_upd["LATITUD"], payload_upd["LONGITUD"],
+                                        payload_upd["VEHICULOS_VERIFICADOS"], payload_upd["PERSONAS_VERIFICADAS"]
+                                    ]
+                                    hoja_excel.update(range_name=f'A{fila_hoja}:AL{fila_hoja}', values=[datos_ex])
+                            actualizados += 1
+                        except Exception as err_f:
+                            errores_fila.append(f"ID {id_reg}: {err_f}")
 
-                    if actualizados > 0:
-                        registrar_actividad(st.session_state.usuario_actual, "ACTUALIZADO_TABLA", st.session_state.modo_pantalla, f"{actualizados} fila(s) editada(s)", evitar_duplicado=False)
-                        st.session_state.tabla_edit_key += 1
-                        st.success(f"✔️ Se guardaron {actualizados} registro(s) modificado(s) en Supabase y Google Sheets.")
-                        st.rerun()
-                    elif errores_fila:
-                        st.error("Errores al guardar: " + " | ".join(errores_fila))
-                    else:
-                        st.info("No detecté cambios en ninguna celda para guardar.")
+                if actualizados > 0:
+                    registrar_actividad(st.session_state.usuario_actual, "ACTUALIZADO_TABLA", st.session_state.modo_pantalla, f"{actualizados} fila(s) editada(s)", evitar_duplicado=False)
+                    st.session_state.tabla_edit_key += 1
+                    st.success(f"✔️ Se guardaron {actualizados} registro(s) modificado(s) en Supabase y Google Sheets.")
+                    st.rerun()
+                elif errores_fila:
+                    st.error("Errores al guardar: " + " | ".join(errores_fila))
+                else:
+                    st.info("No detecté cambios en ninguna celda para guardar.")
+
+    # --- PESTAÑAS SUPERIORES SEGÚN ROL ---
+    if es_admin():
+        tab_registro, tab_tabla_completa = st.tabs(["📝 Registro Principal", "📊 Editar Registro Completo"])
+        with tab_registro:
+            render_registro_principal()
+        with tab_tabla_completa:
+            render_editar_registro_completo()
+    else:
+        render_registro_principal()
