@@ -23,9 +23,9 @@ def init_connection():
 
 supabase = init_connection()
 
-# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS (CONFIGURACIÓN ORIGINAL) ---
+# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS EN CACHÉ (EVITA RECARGAS DE RED) ---
 @st.cache_resource
-def init_gspread():
+def init_gspread_sheet():
     scopes = [
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive"
@@ -35,20 +35,21 @@ def init_gspread():
         credenciales_secretas,
         scopes=scopes
     )
-    return gspread.authorize(credentials)
+    gc = gspread.authorize(credentials)
+    return gc.open("Incidentes Positivos").worksheet("REGISTRO_MAESTRO_C5")
 
-gc = init_gspread()
 try:
-    hoja_excel = gc.open("Incidentes Positivos").worksheet("REGISTRO_MAESTRO_C5")
+    hoja_excel = init_gspread_sheet()
 except Exception as e:
     st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
     hoja_excel = None
 
 # ==============================================================================
-# 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (VIDEO LOCAL EN BASE64)
+# 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (VIDEO CACHEADO EN BASE64)
 # ==============================================================================
 st.set_page_config(page_title="C5 - Registro Maestro", layout="wide", initial_sidebar_state="expanded")
 
+@st.cache_data
 def obtener_video_base64(ruta_video):
     if os.path.exists(ruta_video):
         with open(ruta_video, "rb") as f:
@@ -56,7 +57,6 @@ def obtener_video_base64(ruta_video):
         return base64.b64encode(data).decode("utf-8")
     return None
 
-# Ruta exacta del archivo de video subido al repositorio
 video_path = "ESTADISTICA C5.mp4"
 video_base64 = obtener_video_base64(video_path)
 
@@ -69,26 +69,27 @@ video_html = f"""
     </div>
 """ if video_base64 else '<div style="position:fixed; top:0; left:0; width:100vw; height:100vh; background:#0a0e17; z-index:-9999;"></div>'
 
-st.markdown("""
-        <style>
-        #MainMenu {visibility: hidden;}
-        footer {visibility: hidden;}
-        header {visibility: hidden;}
-        
-        div.stButton > button {
-            background-color: rgba(10, 15, 25, 0.8) !important;
-            color: white !important;
-            border: 1px solid #00d4ff !important;
-        }
-        div.stButton > button p {
-            color: white !important;
-        }
-        </style>
-    """, unsafe_allow_html=True)
-
 st.markdown(
     f"""
     <style>
+    #MainMenu {{visibility: hidden;}}
+    footer {{visibility: hidden;}}
+    header {{visibility: hidden;}}
+
+    /* Evita el efecto de atenuación/parpadeo gris durante recargas rápidas */
+    [data-stale="true"] {{
+        opacity: 1 !important;
+        transition: none !important;
+    }}
+
+    div.stButton > button {{
+        background-color: rgba(10, 15, 25, 0.8) !important;
+        color: white !important;
+        border: 1px solid #00d4ff !important;
+    }}
+    div.stButton > button p {{
+        color: white !important;
+    }}
     .video-background {{
         position: fixed;
         top: 0; left: 0;
@@ -125,8 +126,6 @@ if 'lat_f' not in st.session_state: st.session_state.lat_f = ""
 if 'lon_f' not in st.session_state: st.session_state.lon_f = ""
 if 'modo_pantalla' not in st.session_state: st.session_state.modo_pantalla = "NUEVO"
 if 'caso_editar' not in st.session_state: st.session_state.caso_editar = None
-
-# --- LLAVE DINÁMICA PARA REINICIAR EL FORMULARIO SÓLO CUANDO HAY ÉXITO ---
 if 'form_key' not in st.session_state: st.session_state.form_key = 0
 
 def calcular_minutos(t_inicio, t_evento):
@@ -167,7 +166,7 @@ def pantalla_login():
 
     usuarios_permitidos = {
         "JAVIER GONZALEZ": "25720",
-        "ALISJHON": "199432", "BLANER ARAUZ": "11680", "ALEXA CABALLERO": "26242", "EDGAR LARA": "19321", "JONATHAN GONZALEZ": "22398", "MERLY ALVAREZ": "51244", "ROSA ESPINOZA": "22356", "JONATHAN PINEDA": "47923", "EINAR VARGAS": "18627", "EINAR VARGAS": "18627",
+        "ALISJHON": "199432", "BLANER ARAUZ": "11680", "ALEXA CABALLERO": "26242", "EDGAR LARA": "19321", "JONATHAN GONZALEZ": "22398", "MERLY ALVAREZ": "51244", "ROSA ESPINOZA": "22356", "JONATHAN PINEDA": "47923", "EINAR VARGAS": "18627",
         "CONC5": "CONC505", "CORCOLON": "CORCOLC3", "COMDA": "COMDA2027"
     }
 
@@ -509,144 +508,169 @@ else:
         if st.session_state.get('caso_editar'):
             datos_cargados = st.session_state.caso_editar
             
-    # --- 8. MAPA Y COORDENADAS ---
-    m = folium.Map(location=[8.9824, -79.5199], zoom_start=12)
-    folium.TileLayer(tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', attr='Google', name='Hybrid').add_to(m)
-    m.add_child(folium.LatLngPopup())
+    # --- 8. FRAGMENTO AISLADO DE MAPA Y COORDENADAS (NO PARPADEA EL RESTO) ---
+    @st.fragment
+    def seccion_mapa():
+        m = folium.Map(location=[8.9824, -79.5199], zoom_start=12)
+        folium.TileLayer(tiles='https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', attr='Google', name='Hybrid').add_to(m)
+        m.add_child(folium.LatLngPopup())
 
-    # OPTIMIZACIÓN: returned_objects evita que el mapa parpadee al hacer zoom
-    map_data = st_folium(m, height=500, width=1400, key=f"map_{st.session_state.modo_pantalla}", returned_objects=["last_clicked"])
+        map_data = st_folium(
+            m,
+            height=500,
+            width=1400,
+            key=f"map_{st.session_state.modo_pantalla}_{st.session_state.form_key}",
+            returned_objects=["last_clicked"]
+        )
 
-    if map_data and map_data.get('last_clicked'):
-        lat_click = map_data['last_clicked']['lat']
-        lng_click = map_data['last_clicked']['lng']
-        if lat_click != 8.9824 and lng_click != -79.5199:
-            st.session_state.lat_f = lat_click
-            st.session_state.lon_f = lng_click
+        if map_data and map_data.get('last_clicked'):
+            lat_click = map_data['last_clicked']['lat']
+            lng_click = map_data['last_clicked']['lng']
+            if lat_click != 8.9824 and lng_click != -79.5199:
+                st.session_state.lat_f = lat_click
+                st.session_state.lon_f = lng_click
 
-    latitud_actual = st.session_state.lat_f if st.session_state.lat_f else datos_cargados.get("LATITUD", "")
-    longitud_actual = st.session_state.lon_f if st.session_state.lon_f else datos_cargados.get("LONGITUD", "")
+        lat_val = st.session_state.lat_f if st.session_state.lat_f else datos_cargados.get("LATITUD", "")
+        lon_val = st.session_state.lon_f if st.session_state.lon_f else datos_cargados.get("LONGITUD", "")
 
-    col_a, col_b = st.columns(2)
-    col_a.text_input("Latitud capturada", value=latitud_actual, disabled=True)
-    col_b.text_input("Longitud capturada", value=longitud_actual, disabled=True)
+        col_a, col_b = st.columns(2)
+        col_a.text_input("Latitud capturada", value=lat_val, disabled=True)
+        col_b.text_input("Longitud capturada", value=lon_val, disabled=True)
 
-    # --- 9. UBICACIÓN GEOGRÁFICA + RECURSOS Y OPERACIÓN + HORAS EN VIVO ---
+    seccion_mapa()
+
+    # --- 9. FRAGMENTO AISLADO DE UBICACIÓN, RECURSOS Y VARIACIONES EN VIVO ---
     st.divider()
     idx_modo = 0 if datos_cargados.get("MODO", "PREVENTIVO") == "PREVENTIVO" else 1
     modo = st.radio("SELECCIONE EL TIPO DE REGISTRO:", ["PREVENTIVO", "POSITIVO"], index=idx_modo, horizontal=True)
     st.divider()
 
-    st.subheader("📍 Ubicación Geográfica y Recursos")
-    col_loc1, col_loc2, col_loc3 = st.columns(3)
+    @st.fragment
+    def seccion_ubicacion_y_tiempos():
+        st.subheader("📍 Ubicación Geográfica y Recursos")
+        col_loc1, col_loc2, col_loc3 = st.columns(3)
 
-    prov_cargada = datos_cargados.get("PROVINCIA", "SELECCIONAR")
-    provincia = col_loc1.selectbox(
-        "PROVINCIA",
-        lista_provincias,
-        index=obtener_indice(lista_provincias, prov_cargada),
-        key=f"prov_sel_{st.session_state.form_key}"
-    )
+        prov_cargada = datos_cargados.get("PROVINCIA", "SELECCIONAR")
+        provincia = col_loc1.selectbox(
+            "PROVINCIA",
+            lista_provincias,
+            index=obtener_indice(lista_provincias, prov_cargada),
+            key=f"prov_sel_{st.session_state.form_key}"
+        )
 
-    if provincia != "SELECCIONAR" and provincia in mapa_geografico:
-        distritos_disponibles = ["SELECCIONAR"] + list(mapa_geografico[provincia].keys())
-    else:
-        distritos_disponibles = ["SELECCIONAR"]
+        if provincia != "SELECCIONAR" and provincia in mapa_geografico:
+            distritos_disponibles = ["SELECCIONAR"] + list(mapa_geografico[provincia].keys())
+        else:
+            distritos_disponibles = ["SELECCIONAR"]
 
-    dist_cargado = datos_cargados.get("DISTRITO", "SELECCIONAR")
-    if dist_cargado in distritos_disponibles:
-        idx_dist = distritos_disponibles.index(dist_cargado)
-    else:
-        idx_dist = 0
+        dist_cargado = datos_cargados.get("DISTRITO", "SELECCIONAR")
+        idx_dist = distritos_disponibles.index(dist_cargado) if dist_cargado in distritos_disponibles else 0
 
-    distrito = col_loc2.selectbox(
-        "DISTRITO",
-        distritos_disponibles,
-        index=idx_dist,
-        key=f"dist_sel_{st.session_state.form_key}_{provincia}"
-    )
+        distrito = col_loc2.selectbox(
+            "DISTRITO",
+            distritos_disponibles,
+            index=idx_dist,
+            key=f"dist_sel_{st.session_state.form_key}_{provincia}"
+        )
 
-    if provincia != "SELECCIONAR" and distrito != "SELECCIONAR" and distrito in mapa_geografico.get(provincia, {}):
-        correg_disponibles = ["SELECCIONAR"] + mapa_geografico[provincia][distrito]
-    else:
-        correg_disponibles = ["SELECCIONAR"]
+        if provincia != "SELECCIONAR" and distrito != "SELECCIONAR" and distrito in mapa_geografico.get(provincia, {}):
+            correg_disponibles = ["SELECCIONAR"] + mapa_geografico[provincia][distrito]
+        else:
+            correg_disponibles = ["SELECCIONAR"]
 
-    correg_cargado = datos_cargados.get("CORREGIMIENTO", "SELECCIONAR")
-    if correg_cargado and correg_cargado != "SELECCIONAR" and correg_cargado not in correg_disponibles:
-        correg_disponibles.append(correg_cargado)
+        correg_cargado = datos_cargados.get("CORREGIMIENTO", "SELECCIONAR")
+        if correg_cargado and correg_cargado != "SELECCIONAR" and correg_cargado not in correg_disponibles:
+            correg_disponibles.append(correg_cargado)
 
-    if correg_cargado in correg_disponibles:
-        idx_correg = correg_disponibles.index(correg_cargado)
-    else:
-        idx_correg = 0
+        idx_correg = correg_disponibles.index(correg_cargado) if correg_cargado in correg_disponibles else 0
 
-    corregimiento = col_loc3.selectbox(
-        "CORREGIMIENTO",
-        correg_disponibles,
-        index=idx_correg,
-        key=f"correg_sel_{st.session_state.form_key}_{provincia}_{distrito}"
-    )
+        corregimiento = col_loc3.selectbox(
+            "CORREGIMIENTO",
+            correg_disponibles,
+            index=idx_correg,
+            key=f"correg_sel_{st.session_state.form_key}_{provincia}_{distrito}"
+        )
 
-    col_loc4, col_loc5, col_loc6 = st.columns(3)
-    referencia = col_loc4.text_input(
-        "SECTOR/CALLE/AVENIDA",
-        value=datos_cargados.get("REFERENCIA", ""),
-        key=f"ref_inp_{st.session_state.form_key}"
-    ).upper()
-    zp_policial = col_loc5.selectbox(
-        "ZP POLICIALES / ENLACE",
-        lista_zp,
-        index=obtener_indice(lista_zp, datos_cargados.get("ZP_POLICIAL")),
-        key=f"zp_sel_{st.session_state.form_key}"
-    )
-    recursos = col_loc6.selectbox(
-        "RECURSOS",
-        lista_recursos,
-        index=obtener_indice(lista_recursos, datos_cargados.get("RECURSOS")),
-        key=f"rec_sel_{st.session_state.form_key}"
-    )
+        col_loc4, col_loc5, col_loc6 = st.columns(3)
+        referencia = col_loc4.text_input(
+            "SECTOR/CALLE/AVENIDA",
+            value=datos_cargados.get("REFERENCIA", ""),
+            key=f"ref_inp_{st.session_state.form_key}"
+        ).upper()
+        zp_policial = col_loc5.selectbox(
+            "ZP POLICIALES / ENLACE",
+            lista_zp,
+            index=obtener_indice(lista_zp, datos_cargados.get("ZP_POLICIAL")),
+            key=f"zp_sel_{st.session_state.form_key}"
+        )
+        recursos = col_loc6.selectbox(
+            "RECURSOS",
+            lista_recursos,
+            index=obtener_indice(lista_recursos, datos_cargados.get("RECURSOS")),
+            key=f"rec_sel_{st.session_state.form_key}"
+        )
 
-    st.subheader("⏱️ Tiempos y Varianzas en Vivo")
-    th1, th2, th3, th4 = st.columns(4)
+        st.subheader("⏱️ Tiempos y Varianzas en Vivo")
+        th1, th2, th3, th4 = st.columns(4)
 
-    t_inicial_str = th1.text_input(
-        "HORA INICIAL",
-        value=time_to_str(datos_cargados.get("T_INICIAL")),
-        placeholder="HH:MM (Obligatorio)",
-        key=f"h_ini_{st.session_state.form_key}"
-    )
-    h_despacho_str = th2.text_input(
-        "HORA DESPACHO",
-        value=time_to_str(datos_cargados.get("H_DESPACHO")),
-        placeholder="HH:MM (Obligatorio)",
-        key=f"h_desp_{st.session_state.form_key}"
-    )
-    h_atencion_str = th3.text_input(
-        "HORA ATENCIÓN",
-        value=time_to_str(datos_cargados.get("H_ATENCION")),
-        placeholder="HH:MM (Obligatorio)",
-        key=f"h_aten_{st.session_state.form_key}"
-    )
-    h_cierre_str = th4.text_input(
-        "HORA CIERRE",
-        value=time_to_str(datos_cargados.get("H_CIERRE")),
-        placeholder="HH:MM (Obligatorio)",
-        key=f"h_cier_{st.session_state.form_key}"
-    )
+        t_inicial_str = th1.text_input(
+            "HORA INICIAL",
+            value=time_to_str(datos_cargados.get("T_INICIAL")),
+            placeholder="HH:MM (Obligatorio)",
+            key=f"h_ini_{st.session_state.form_key}"
+        )
+        h_despacho_str = th2.text_input(
+            "HORA DESPACHO",
+            value=time_to_str(datos_cargados.get("H_DESPACHO")),
+            placeholder="HH:MM (Obligatorio)",
+            key=f"h_desp_{st.session_state.form_key}"
+        )
+        h_atencion_str = th3.text_input(
+            "HORA ATENCIÓN",
+            value=time_to_str(datos_cargados.get("H_ATENCION")),
+            placeholder="HH:MM (Obligatorio)",
+            key=f"h_aten_{st.session_state.form_key}"
+        )
+        h_cierre_str = th4.text_input(
+            "HORA CIERRE",
+            value=time_to_str(datos_cargados.get("H_CIERRE")),
+            placeholder="HH:MM (Obligatorio)",
+            key=f"h_cier_{st.session_state.form_key}"
+        )
 
-    t_inicial = datetime.strptime(t_inicial_str.strip(), "%H:%M").time() if validar_hora(t_inicial_str) else None
-    h_despacho = datetime.strptime(h_despacho_str.strip(), "%H:%M").time() if validar_hora(h_despacho_str) else None
-    h_atencion = datetime.strptime(h_atencion_str.strip(), "%H:%M").time() if validar_hora(h_atencion_str) else None
-    h_cierre = datetime.strptime(h_cierre_str.strip(), "%H:%M").time() if validar_hora(h_cierre_str) else None
+        t_ini_obj = datetime.strptime(t_inicial_str.strip(), "%H:%M").time() if validar_hora(t_inicial_str) else None
+        h_desp_obj = datetime.strptime(h_despacho_str.strip(), "%H:%M").time() if validar_hora(h_despacho_str) else None
+        h_aten_obj = datetime.strptime(h_atencion_str.strip(), "%H:%M").time() if validar_hora(h_atencion_str) else None
+        h_cier_obj = datetime.strptime(h_cierre_str.strip(), "%H:%M").time() if validar_hora(h_cierre_str) else None
 
-    v_despacho = calcular_minutos(t_inicial, h_despacho)
-    v_atencion = calcular_minutos(h_despacho, h_atencion)
-    v_cierre = calcular_minutos(h_atencion, h_cierre)
+        v_desp = calcular_minutos(t_ini_obj, h_desp_obj)
+        v_aten = calcular_minutos(h_desp_obj, h_aten_obj)
+        v_cier = calcular_minutos(h_aten_obj, h_cier_obj)
 
-    tv1, tv2, tv3 = st.columns(3)
-    tv1.metric("V. DESPACHO (min)", f"{v_despacho}")
-    tv2.metric("V. ATENCIÓN (min)", f"{v_atencion}")
-    tv3.metric("V. CIERRE (min)", f"{v_cierre}")
+        tv1, tv2, tv3 = st.columns(3)
+        tv1.metric("V. DESPACHO (min)", f"{v_desp}")
+        tv2.metric("V. ATENCIÓN (min)", f"{v_aten}")
+        tv3.metric("V. CIERRE (min)", f"{v_cier}")
+
+        # Guardamos en session_state para que el formulario maestro los lea al guardar
+        st.session_state.datos_dinamicos = {
+            "provincia": provincia,
+            "distrito": distrito,
+            "corregimiento": corregimiento,
+            "referencia": referencia,
+            "zp_policial": zp_policial,
+            "recursos": recursos,
+            "t_inicial_str": t_inicial_str,
+            "h_despacho_str": h_despacho_str,
+            "h_atencion_str": h_atencion_str,
+            "h_cierre_str": h_cierre_str,
+            "t_inicial": t_ini_obj,
+            "h_despacho": h_desp_obj,
+            "h_atencion": h_aten_obj,
+            "h_cierre": h_cier_obj,
+        }
+
+    seccion_ubicacion_y_tiempos()
 
     # --- 10. FORMULARIO MAESTRO ---
     # IMPORTANTE: clear_on_submit en FALSE para que no borre los datos al haber un error.
@@ -706,6 +730,25 @@ else:
         submitted = st.form_submit_button(texto_boton)
         
         if submitted:
+            din = st.session_state.get("datos_dinamicos", {})
+            provincia = din.get("provincia", "SELECCIONAR")
+            distrito = din.get("distrito", "SELECCIONAR")
+            corregimiento = din.get("corregimiento", "SELECCIONAR")
+            referencia = din.get("referencia", "")
+            zp_policial = din.get("zp_policial", "SELECCIONAR")
+            recursos = din.get("recursos", "SELECCIONAR")
+            t_inicial_str = din.get("t_inicial_str", "")
+            h_despacho_str = din.get("h_despacho_str", "")
+            h_atencion_str = din.get("h_atencion_str", "")
+            h_cierre_str = din.get("h_cierre_str", "")
+            t_inicial = din.get("t_inicial")
+            h_despacho = din.get("h_despacho")
+            h_atencion = din.get("h_atencion")
+            h_cierre = din.get("h_cierre")
+
+            latitud_actual = st.session_state.lat_f if st.session_state.lat_f else datos_cargados.get("LATITUD", "")
+            longitud_actual = st.session_state.lon_f if st.session_state.lon_f else datos_cargados.get("LONGITUD", "")
+
             # Recálculo final garantizado con las horas actuales
             v_despacho_final = calcular_minutos(t_inicial, h_despacho)
             v_atencion_final = calcular_minutos(h_despacho, h_atencion)
@@ -790,7 +833,7 @@ else:
                         st.session_state.lat_f = ""
                         st.session_state.lon_f = ""
                         st.session_state.caso_editar = None
-                        st.session_state.form_key += 1 # AUMENTA LA LLAVE PARA FORZAR EL BORRADO
+                        st.session_state.form_key += 1
                         st.rerun() 
                     else:
                         id_caso = st.session_state.caso_editar['id']
@@ -828,7 +871,7 @@ else:
                         st.session_state.lat_f = ""
                         st.session_state.lon_f = ""
                         st.session_state.caso_editar = None
-                        st.session_state.form_key += 1 # AUMENTA LA LLAVE PARA FORZAR EL BORRADO
+                        st.session_state.form_key += 1
                         st.rerun() 
                         
                 except Exception as e:
