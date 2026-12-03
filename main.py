@@ -23,9 +23,9 @@ def init_connection():
 
 supabase = init_connection()
 
-# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS EN CACHÉ (EVITA RECARGAS DE RED) ---
+# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS EN CACHÉ (MAESTRO + PESTAÑA CHAT) ---
 @st.cache_resource
-def init_gspread_sheet():
+def init_gspread_workbook():
     scopes = [
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive"
@@ -36,13 +36,29 @@ def init_gspread_sheet():
         scopes=scopes
     )
     gc = gspread.authorize(credentials)
-    return gc.open("Incidentes Positivos").worksheet("REGISTRO_MAESTRO_C5")
+    return gc.open("Incidentes Positivos")
+
+def obtener_hoja_chat(libro):
+    if not libro:
+        return None
+    try:
+        return libro.worksheet("CHAT_C5")
+    except gspread.WorksheetNotFound:
+        ws = libro.add_worksheet(title="CHAT_C5", rows=1000, cols=4)
+        ws.append_row(["FECHA_HORA", "USUARIO", "MODO", "MENSAJE"])
+        return ws
+    except Exception:
+        return None
 
 try:
-    hoja_excel = init_gspread_sheet()
+    libro_excel = init_gspread_workbook()
+    hoja_excel = libro_excel.worksheet("REGISTRO_MAESTRO_C5")
+    hoja_chat = obtener_hoja_chat(libro_excel)
 except Exception as e:
     st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
+    libro_excel = None
     hoja_excel = None
+    hoja_chat = None
 
 # ==============================================================================
 # 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (VIDEO CACHEADO EN BASE64)
@@ -76,7 +92,6 @@ st.markdown(
     footer {{visibility: hidden;}}
     header {{visibility: hidden;}}
 
-    /* Evita el efecto de atenuación/parpadeo gris durante recargas rápidas */
     [data-stale="true"] {{
         opacity: 1 !important;
         transition: none !important;
@@ -127,6 +142,10 @@ if 'lon_f' not in st.session_state: st.session_state.lon_f = ""
 if 'modo_pantalla' not in st.session_state: st.session_state.modo_pantalla = "NUEVO"
 if 'caso_editar' not in st.session_state: st.session_state.caso_editar = None
 if 'form_key' not in st.session_state: st.session_state.form_key = 0
+if 'chat_key' not in st.session_state: st.session_state.chat_key = 0
+
+def hora_panama_str():
+    return datetime.now(pytz.timezone('America/Panama')).strftime("%Y-%m-%d %H:%M:%S")
 
 def calcular_minutos(t_inicio, t_evento):
     if not t_inicio or not t_evento: return 0.0
@@ -508,7 +527,7 @@ else:
         if st.session_state.get('caso_editar'):
             datos_cargados = st.session_state.caso_editar
             
-    # --- 8. FRAGMENTO AISLADO DE MAPA Y COORDENADAS (NO PARPADEA EL RESTO) ---
+    # --- 8. FRAGMENTO AISLADO DE MAPA Y COORDENADAS ---
     @st.fragment
     def seccion_mapa():
         m = folium.Map(location=[8.9824, -79.5199], zoom_start=12)
@@ -652,7 +671,27 @@ else:
         tv2.metric("V. ATENCIÓN (min)", f"{v_aten}")
         tv3.metric("V. CIERRE (min)", f"{v_cier}")
 
-        # Guardamos en session_state para que el formulario maestro los lea al guardar
+        # Indicador local de captura activa / cambios sin guardar (Opción B)
+        hay_captura = any([
+            provincia != "SELECCIONAR",
+            distrito != "SELECCIONAR",
+            corregimiento != "SELECCIONAR",
+            bool(referencia.strip()),
+            zp_policial != "SELECCIONAR",
+            recursos != "SELECCIONAR",
+            bool(t_inicial_str.strip()),
+            bool(h_despacho_str.strip()),
+            bool(h_atencion_str.strip()),
+            bool(h_cierre_str.strip()),
+            bool(st.session_state.lat_f)
+        ])
+
+        if hay_captura or st.session_state.get("caso_editar"):
+            estado_txt = f"✍️ **Capturando / Editando ({st.session_state.usuario_actual}):** Hay datos en curso pendientes de guardar."
+            st.warning(estado_txt)
+        else:
+            st.caption(f"🟢 **Listo para capturar:** Operador activo: {st.session_state.usuario_actual} | Modo: {st.session_state.modo_pantalla}")
+
         st.session_state.datos_dinamicos = {
             "provincia": provincia,
             "distrito": distrito,
@@ -749,7 +788,6 @@ else:
             latitud_actual = st.session_state.lat_f if st.session_state.lat_f else datos_cargados.get("LATITUD", "")
             longitud_actual = st.session_state.lon_f if st.session_state.lon_f else datos_cargados.get("LONGITUD", "")
 
-            # Recálculo final garantizado con las horas actuales
             v_despacho_final = calcular_minutos(t_inicial, h_despacho)
             v_atencion_final = calcular_minutos(h_despacho, h_atencion)
             v_cierre_final = calcular_minutos(h_atencion, h_cierre)
@@ -804,7 +842,7 @@ else:
                 
                 try:
                     if st.session_state.modo_pantalla == "NUEVO" or not st.session_state.get('caso_editar'):
-                        paquete_datos["FECHA_HORA"] = datetime.now(pytz.timezone('America/Panama')).strftime("%Y-%m-%d %H:%M:%S")
+                        paquete_datos["FECHA_HORA"] = hora_panama_str()
                         
                         respuesta = supabase.table("con_c5_datos_positivos").insert(paquete_datos).execute()
                         nuevo_id = respuesta.data[0]['id']
@@ -825,11 +863,10 @@ else:
                                 paquete_datos["VEHICULOS_VERIFICADOS"], paquete_datos["PERSONAS_VERIFICADAS"]
                             ]
                             hoja_excel.append_row(datos_excel)
-                        except Exception as e:
-                            pass # Silencioso si falla excel, se reportará en el mensaje final
+                        except Exception:
+                            pass
                             
-                        # --- LIMPIEZA AUTOMÁTICA NUEVO ---
-                        st.session_state.mensaje_exito = "✔️ Registro NUEVO guardado con éxito en Supabase y Google Sheets."
+                        st.session_state.mensaje_exito = f"✔️ Registro NUEVO guardado con éxito por {st.session_state.usuario_actual} en Supabase y Google Sheets."
                         st.session_state.lat_f = ""
                         st.session_state.lon_f = ""
                         st.session_state.caso_editar = None
@@ -861,8 +898,7 @@ else:
                                 ]
                                 hoja_excel.update(range_name=f'A{fila}:AL{fila}', values=[datos_excel_edit])
                                 
-                                # --- LIMPIEZA AUTOMÁTICA EDICIÓN ---
-                                st.session_state.mensaje_exito = f"✔️ Registro {id_caso} ACTUALIZADO con éxito en Supabase y Google Sheets."
+                                st.session_state.mensaje_exito = f"✔️ Registro {id_caso} ACTUALIZADO por {st.session_state.usuario_actual} en Supabase y Google Sheets."
                             else:
                                 st.session_state.mensaje_exito = f"✔️ Actualizado en Supabase. (Advertencia: ID {id_caso} no encontrado en Excel)."
                         except Exception as e:
@@ -876,3 +912,68 @@ else:
                         
                 except Exception as e:
                     st.error(f"Error al guardar: {e}")
+
+    # --- 11. CHAT OPERATIVO C5 (GUARDADO EN PESTAÑA CHAT_C5 DE GOOGLE SHEETS) ---
+    st.divider()
+
+    @st.fragment
+    def seccion_chat_c5():
+        st.subheader("💬 Chat Operativo C.O.N - C5")
+        if not hoja_chat:
+            st.warning("No se pudo conectar con la pestaña CHAT_C5 en Google Sheets.")
+            return
+
+        col_btn_chat, _ = st.columns([1, 4])
+        if col_btn_chat.button("🔄 Actualizar Chat", key="btn_refrescar_chat"):
+            pass
+
+        try:
+            filas_chat = hoja_chat.get_all_values()
+        except Exception as e:
+            st.error(f"Error leyendo mensajes del chat: {e}")
+            filas_chat = []
+
+        mensajes_recientes = filas_chat[1:][-25:] if len(filas_chat) > 1 else []
+
+        chat_html = ""
+        if mensajes_recientes:
+            for fila in mensajes_recientes:
+                f_hora = fila[0] if len(fila) > 0 else ""
+                f_usr = fila[1] if len(fila) > 1 else "USUARIO"
+                f_mod = fila[2] if len(fila) > 2 else ""
+                f_msg = fila[3] if len(fila) > 3 else ""
+                chat_html += (
+                    f"<div style='margin-bottom:8px; padding:6px 10px; border-left:3px solid #00d4ff; background:rgba(15,23,42,0.55); border-radius:4px;'>"
+                    f"<span style='color:#38bdf8; font-weight:bold; font-size:12px;'>{f_usr}</span> "
+                    f"<span style='color:#94a3b8; font-size:11px;'>[{f_mod} | {f_hora}]</span><br>"
+                    f"<span style='color:#f1f5f9; font-size:13px;'>{f_msg}</span>"
+                    f"</div>"
+                )
+        else:
+            chat_html = "<span style='color:#64748b;'>Aún no hay mensajes registrados en CHAT_C5.</span>"
+
+        st.markdown(
+            f"<div style='height:180px; overflow-y:auto; padding:10px; border:1px solid rgba(0,212,255,0.3); border-radius:8px; background:rgba(10,15,25,0.5); margin-bottom:10px;'>{chat_html}</div>",
+            unsafe_allow_html=True
+        )
+
+        with st.form(f"form_chat_c5_{st.session_state.chat_key}", clear_on_submit=True):
+            c_msg, c_snd = st.columns([4, 1])
+            nuevo_mensaje = c_msg.text_input("Escribir mensaje al turno / centro de mando:", placeholder="Escribe un reporte o coordinación...")
+            enviar_msg = c_snd.form_submit_button("Enviar Mensaje", use_container_width=True)
+
+            if enviar_msg:
+                if nuevo_mensaje.strip():
+                    try:
+                        hoja_chat.append_row([
+                            hora_panama_str(),
+                            st.session_state.get("usuario_actual", "USUARIO"),
+                            st.session_state.get("modo_pantalla", "NUEVO"),
+                            nuevo_mensaje.strip().upper()
+                        ])
+                        st.session_state.chat_key += 1
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Error al enviar mensaje a CHAT_C5: {e}")
+
+    seccion_chat_c5()
