@@ -320,7 +320,7 @@ else:
             "COLÓN": ["BARRIO NORTE", "BARRIO SUR", "BUENA VISTA", "CATIVÁ", "CIRICITO", "CRISTÓBAL", "CRISTÓBAL ESTE", "ESCOBAL", "LIMÓN", "NUEVA PROVIDENCIA", "PUERTO PILÓN", "SABANITAS", "SALAMANCA", "SAN JUAN", "SANTA ROSA"],
             "CHAGRES": ["ACHIOTE", "EL GUABO", "LA ENCANTADA", "NUEVO CHAGRES", "PALMAS BELLAS", "PIÑA", "SALUD"],
             "DONOSO": ["COCLÉ DEL NORTE", "EL GUÁSIMO", "GOBEA", "MIGUEL DE LA BORDA", "RÍO INDIO"],
-            "OMAR TORRIJOS HERRERA": ["NEW", "NUEVA ESPERANZA", "SAN JOSÉ DEL GENERAL", "SAN JUAN DE TURBE"],
+            "OMAR TORRIJOS HERRERA": ["NUEVA ESPERANZA", "SAN JOSÉ DEL GENERAL", "SAN JUAN DE TURBE"],
             "PORTOBELO": ["CACIQUE", "GARROTE", "ISLA GRANDE", "MARÍA CHIQUITA", "PORTOBELO"],
             "SANTA ISABEL": ["CUANGO", "MIRAMAR", "NOMBRE DE DIOS", "PALENQUE", "PLAYA CHIQUITA", "SANTA ISABEL", "VIENTO FRÍO"]
         },
@@ -360,7 +360,6 @@ else:
             "MACARACAS": ["BAHÍA HONDA", "BAJOS DE GÜERA", "CHUPÁ", "COROZAL", "EL CEDRO", "ESPINO AMARILLO", "LA MESA", "LAS PALMAS", "LLANO DE PIEDRAS", "LOS POZOS", "MACARACAS", "MOGOLLÓN"],
             "PEDASÍ": ["LOS ASIENTOS", "MARIABÉ", "ORIA ARRIBA", "PEDASÍ", "PURIO"],
             "POCRÍ": ["EL CAÑAFÍSTULO", "LAJAMINA", "PARAÍSO", "PARITILLA", "POCRÍ"],
-            "TABLAS": ["BAJO CORRAL", "BAYANO", "EL CARATE", "EL COCAL", "EL MANANTIAL", "EL MUÑOZ", "EL PEDREGOSO", "EL SESTEADERO", "LA LAJA", "LA MIEL", "LA PALMA", "LA TIZA", "LAS PALMITAS", "LAS TABLAS", "LAS TABLAS ABAJO", "NUARIO", "PALMIRA", "PEÑA BLANCA", "RÍO HONDO", "SAN JOSÉ", "SAN MIGUEL", "SANTO DOMINGO", "VALLE RICO", "VALLERRIQUITO"],
             "LAS TABLAS": ["BAJO CORRAL", "BAYANO", "EL CARATE", "EL COCAL", "EL MANANTIAL", "EL MUÑOZ", "EL PEDREGOSO", "EL SESTEADERO", "LA LAJA", "LA MIEL", "LA PALMA", "LA TIZA", "LAS PALMITAS", "LAS TABLAS", "LAS TABLAS ABAJO", "NUARIO", "PALMIRA", "PEÑA BLANCA", "RÍO HONDO", "SAN JOSÉ", "SAN MIGUEL", "SANTO DOMINGO", "VALLE RICO", "VALLERRIQUITO"],
             "TONOSÍ": ["ALTOS DE GÜERA", "CAMBUTAL", "CAÑAS", "EL BEBEDERO", "EL CACAO", "EL CORTEZO", "FLORES", "GUÁNICO", "ISLA DE CAÑAS", "LA TRONOSA", "TONOSÍ"]
         },
@@ -532,13 +531,13 @@ else:
     col_a.text_input("Latitud capturada", value=latitud_actual, disabled=True)
     col_b.text_input("Longitud capturada", value=longitud_actual, disabled=True)
 
-    # --- 9. SELECCIÓN EN CASCADA (PROVINCIA -> DISTRITO -> CORREGIMIENTO) Y HORAS EN VIVO ---
+    # --- 9. UBICACIÓN GEOGRÁFICA + RECURSOS Y OPERACIÓN + HORAS EN VIVO ---
     st.divider()
     idx_modo = 0 if datos_cargados.get("MODO", "PREVENTIVO") == "PREVENTIVO" else 1
     modo = st.radio("SELECCIONE EL TIPO DE REGISTRO:", ["PREVENTIVO", "POSITIVO"], index=idx_modo, horizontal=True)
     st.divider()
 
-    st.subheader("📍 Ubicación Geográfica (Cascada Automática)")
+    st.subheader("📍 Ubicación Geográfica y Recursos")
     col_loc1, col_loc2, col_loc3 = st.columns(3)
 
     prov_cargada = datos_cargados.get("PROVINCIA", "SELECCIONAR")
@@ -588,6 +587,25 @@ else:
         key=f"correg_sel_{st.session_state.form_key}_{provincia}_{distrito}"
     )
 
+    col_loc4, col_loc5, col_loc6 = st.columns(3)
+    referencia = col_loc4.text_input(
+        "SECTOR/CALLE/AVENIDA",
+        value=datos_cargados.get("REFERENCIA", ""),
+        key=f"ref_inp_{st.session_state.form_key}"
+    ).upper()
+    zp_policial = col_loc5.selectbox(
+        "ZP POLICIALES / ENLACE",
+        lista_zp,
+        index=obtener_indice(lista_zp, datos_cargados.get("ZP_POLICIAL")),
+        key=f"zp_sel_{st.session_state.form_key}"
+    )
+    recursos = col_loc6.selectbox(
+        "RECURSOS",
+        lista_recursos,
+        index=obtener_indice(lista_recursos, datos_cargados.get("RECURSOS")),
+        key=f"rec_sel_{st.session_state.form_key}"
+    )
+
     st.subheader("⏱️ Tiempos y Varianzas en Vivo")
     th1, th2, th3, th4 = st.columns(4)
 
@@ -633,15 +651,6 @@ else:
     # --- 10. FORMULARIO MAESTRO ---
     # IMPORTANTE: clear_on_submit en FALSE para que no borre los datos al haber un error.
     with st.form(f"registro_maestro_total_{st.session_state.form_key}", clear_on_submit=False):
-        st.subheader("🚔 Recursos y Operación")
-        col_loc4, col_loc5, col_loc6 = st.columns(3)
-        
-        # --- APLICAMOS MAYÚSCULA AUTOMÁTICA (.upper()) ---
-        referencia = col_loc4.text_input("SECTOR/CALLE/AVENIDA", value=datos_cargados.get("REFERENCIA", "")).upper()
-        
-        zp_policial = col_loc5.selectbox("ZP POLICIALES / ENLACE", lista_zp, index=obtener_indice(lista_zp, datos_cargados.get("ZP_POLICIAL")))
-        recursos = col_loc6.selectbox("RECURSOS", lista_recursos, index=obtener_indice(lista_recursos, datos_cargados.get("RECURSOS")))
-            
         st.subheader("📡 Unidades y Cámaras")
         c1, c2, c3 = st.columns(3)
         fecha = c1.date_input("FECHA", value=parse_date(datos_cargados.get("FECHA_EVENTO")))
