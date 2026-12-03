@@ -513,13 +513,13 @@ else:
                 registrar_actividad(st.session_state.usuario_actual, "CAMBIO_MODO", "EDICION", "Modo Edición activado", evitar_duplicado=False)
                 st.rerun()
 
-            # --- CHAT OPERATIVO Y MONITOR DE SESIONES/CAPTURA (DEBAJO DE EDITAR, ARRIBA DE CERRAR SESIÓN) ---
+            # --- CHAT OPERATIVO Y MONITOR AUTO-ACTUALIZABLE (DEBAJO DE EDITAR, ARRIBA DE CERRAR SESIÓN) ---
             st.divider()
+            st.subheader("💬 Chat Operativo C.O.N - C5")
 
-            @st.fragment
-            def seccion_chat_y_actividad_sidebar():
-                st.subheader("💬 Chat Operativo C.O.N - C5")
-
+            # Fragmento auto-actualizable cada 5 segundos (evita cuota 429 de Google Sheets y no interrumpe el input)
+            @st.fragment(run_every=5)
+            def monitor_actividad_y_mensajes_auto():
                 sesiones_activas = {}
                 llenando_en_otra_maquina = {}
 
@@ -587,13 +587,9 @@ else:
                 if not hoja_chat:
                     st.warning("No se pudo conectar con CHAT_C5 en Google Sheets.")
                 else:
-                    if st.button("🔄 Actualizar", key="btn_refrescar_chat_sb", use_container_width=True):
-                        pass
-
                     try:
                         filas_chat = hoja_chat.get_all_values()
-                    except Exception as e:
-                        st.error(f"Error leyendo chat: {e}")
+                    except Exception:
                         filas_chat = []
 
                     mensajes_recientes = filas_chat[1:][-20:] if len(filas_chat) > 1 else []
@@ -620,25 +616,26 @@ else:
                         unsafe_allow_html=True
                     )
 
-                    with st.form(f"form_chat_c5_sb_{st.session_state.chat_key}", clear_on_submit=True):
-                        nuevo_mensaje = st.text_input("Escribir mensaje al turno / centro de mando:", placeholder="Escribe un reporte o coordinación...")
-                        enviar_msg = st.form_submit_button("Enviar Mensaje", use_container_width=True)
+            monitor_actividad_y_mensajes_auto()
 
-                        if enviar_msg:
-                            if nuevo_mensaje.strip():
-                                try:
-                                    hoja_chat.append_row([
-                                        hora_panama_str(),
-                                        st.session_state.get("usuario_actual", "USUARIO"),
-                                        st.session_state.get("modo_pantalla", "NUEVO"),
-                                        nuevo_mensaje.strip().upper()
-                                    ])
-                                    st.session_state.chat_key += 1
-                                    st.rerun()
-                                except Exception as e:
-                                    st.error(f"Error al enviar mensaje: {e}")
+            if hoja_chat:
+                with st.form(f"form_chat_c5_sb_{st.session_state.chat_key}", clear_on_submit=True):
+                    nuevo_mensaje = st.text_input("Escribir mensaje al turno / centro de mando:", placeholder="Escribe un reporte o coordinación...")
+                    enviar_msg = st.form_submit_button("Enviar Mensaje", use_container_width=True)
 
-            seccion_chat_y_actividad_sidebar()
+                    if enviar_msg:
+                        if nuevo_mensaje.strip():
+                            try:
+                                hoja_chat.append_row([
+                                    hora_panama_str(),
+                                    st.session_state.get("usuario_actual", "USUARIO"),
+                                    st.session_state.get("modo_pantalla", "NUEVO"),
+                                    nuevo_mensaje.strip().upper()
+                                ])
+                                st.session_state.chat_key += 1
+                                st.rerun()
+                            except Exception as e:
+                                st.error(f"Error al enviar mensaje: {e}")
             
             st.divider()
             if st.button("Cerrar Sesión", use_container_width=True):
