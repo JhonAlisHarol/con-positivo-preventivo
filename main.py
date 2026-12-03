@@ -520,17 +520,16 @@ else:
             def seccion_chat_y_actividad_sidebar():
                 st.subheader("💬 Chat Operativo C.O.N - C5")
 
-                # Monitor de usuarios que iniciaron sesión y quién está llenando datos en otra máquina
                 sesiones_activas = {}
                 llenando_en_otra_maquina = {}
 
                 if hoja_actividad:
                     try:
                         filas_act = hoja_actividad.get_all_values()
-                        for fila in filas_act[1:][-80:]:
+                        for fila in filas_act[1:][-120:]:
                             if len(fila) < 3:
                                 continue
-                            f_hora, f_usr, f_evt = fila[0], fila[1].strip(), fila[2].strip()
+                            f_hora, f_usr, f_evt = fila[0].strip(), fila[1].strip(), fila[2].strip()
                             f_mod = fila[3].strip() if len(fila) > 3 else ""
                             f_det = fila[4].strip() if len(fila) > 4 else ""
                             if not f_usr:
@@ -852,8 +851,22 @@ else:
             bool(st.session_state.lat_f)
         ])
 
+        partes_estado = []
+        if provincia != "SELECCIONAR":
+            partes_estado.append(provincia)
+        if distrito != "SELECCIONAR":
+            partes_estado.append(distrito)
+        if corregimiento != "SELECCIONAR":
+            partes_estado.append(corregimiento)
+        if referencia.strip():
+            partes_estado.append(f"REF:{referencia.strip()[:18]}")
+        if any([t_inicial_str.strip(), h_despacho_str.strip(), h_atencion_str.strip(), h_cierre_str.strip()]):
+            partes_estado.append("HORAS")
+        if st.session_state.lat_f:
+            partes_estado.append("MAPA")
+
         if hay_captura or st.session_state.get("caso_editar"):
-            desc_cap = provincia if provincia != "SELECCIONAR" else ("Editando caso" if st.session_state.get("caso_editar") else "Llenando formulario")
+            desc_cap = " / ".join(partes_estado) if partes_estado else ("Editando caso" if st.session_state.get("caso_editar") else "Llenando formulario")
             registrar_actividad(st.session_state.usuario_actual, "LLENANDO_DATOS", st.session_state.modo_pantalla, desc_cap)
             st.warning(f"✍️ **Capturando / Editando ({st.session_state.usuario_actual}):** Hay datos en curso pendientes de guardar.")
         else:
