@@ -25,7 +25,7 @@ supabase = init_connection()
 
 # --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS EN CACHÉ (MAESTRO + CHAT + ACTIVIDAD) ---
 @st.cache_resource
-def init_gspread_workbook():
+def init_gspread_resources():
     scopes = [
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive"
@@ -36,37 +36,25 @@ def init_gspread_workbook():
         scopes=scopes
     )
     gc = gspread.authorize(credentials)
-    return gc.open("Incidentes Positivos")
+    libro = gc.open("Incidentes Positivos")
+    ws_maestro = libro.worksheet("REGISTRO_MAESTRO_C5")
 
-def obtener_hoja_chat(libro):
-    if not libro:
-        return None
     try:
-        return libro.worksheet("CHAT_C5")
+        ws_chat = libro.worksheet("CHAT_C5")
     except gspread.WorksheetNotFound:
-        ws = libro.add_worksheet(title="CHAT_C5", rows=1000, cols=4)
-        ws.append_row(["FECHA_HORA", "USUARIO", "MODO", "MENSAJE"])
-        return ws
-    except Exception:
-        return None
+        ws_chat = libro.add_worksheet(title="CHAT_C5", rows=1000, cols=4)
+        ws_chat.append_row(["FECHA_HORA", "USUARIO", "MODO", "MENSAJE"])
 
-def obtener_hoja_actividad(libro):
-    if not libro:
-        return None
     try:
-        return libro.worksheet("ACTIVIDAD_C5")
+        ws_actividad = libro.worksheet("ACTIVIDAD_C5")
     except gspread.WorksheetNotFound:
-        ws = libro.add_worksheet(title="ACTIVIDAD_C5", rows=2000, cols=5)
-        ws.append_row(["FECHA_HORA", "USUARIO", "EVENTO", "MODO", "DETALLE"])
-        return ws
-    except Exception:
-        return None
+        ws_actividad = libro.add_worksheet(title="ACTIVIDAD_C5", rows=2000, cols=5)
+        ws_actividad.append_row(["FECHA_HORA", "USUARIO", "EVENTO", "MODO", "DETALLE"])
+
+    return libro, ws_maestro, ws_chat, ws_actividad
 
 try:
-    libro_excel = init_gspread_workbook()
-    hoja_excel = libro_excel.worksheet("REGISTRO_MAESTRO_C5")
-    hoja_chat = obtener_hoja_chat(libro_excel)
-    hoja_actividad = obtener_hoja_actividad(libro_excel)
+    libro_excel, hoja_excel, hoja_chat, hoja_actividad = init_gspread_resources()
 except Exception as e:
     st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
     libro_excel = None
@@ -162,26 +150,27 @@ if 'ultimo_evento_act' not in st.session_state: st.session_state.ultimo_evento_a
 if 'tabla_edit_key' not in st.session_state: st.session_state.tabla_edit_key = 0
 
 ROLES_USUARIOS = {
+    "CONC5": "ADMINISTRADOR",
+    "CORCOLON": "ADMINISTRADOR",
+    "COMDA": "ADMINISTRADOR",
+    "JAVIER GONZALEZ": "ADMINISTRADOR",
     "ALISJHON": "ADMINISTRADOR",
-    "CONC5": "INVITADO",
-    "CORCOLON": "INVITADO",
-    "COMDA": "INVITADO",
-    "JAVIER GONZALEZ": "INVITADO",
-    "BLANER ARAUZ": "INVITADO",
-    "ALEXA CABALLERO": "INVITADO",
-    "EDGAR LARA": "INVITADO",
-    "JONATHAN GONZALEZ": "INVITADO",
-    "MERLY ALVAREZ": "INVITADO",
-    "ROSA ESPINOZA": "INVITADO",
-    "JONATHAN PINEDA": "INVITADO",
-    "EINAR VARGAS": "INVITADO",
+    "BLANER ARAUZ": "ADMINISTRADOR",
+    "ALEXA CABALLERO": "ADMINISTRADOR",
+    "EDGAR LARA": "ADMINISTRADOR",
+    "JONATHAN GONZALEZ": "ADMINISTRADOR",
+    "MERLY ALVAREZ": "ADMINISTRADOR",
+    "ROSA ESPINOZA": "ADMINISTRADOR",
+    "JONATHAN PINEDA": "ADMINISTRADOR",
+    "EINAR VARGAS": "ADMINISTRADOR",
 }
 
 def obtener_rol_usuario(usuario):
-    return ROLES_USUARIOS.get(usuario, "INVITADO")
+    rol = ROLES_USUARIOS.get(str(usuario).strip().upper(), "INVITADO")
+    return str(rol).strip().upper()
 
 def es_admin():
-    return st.session_state.get("rol_actual") == "ADMINISTRADOR"
+    return str(st.session_state.get("rol_actual", "")).strip().upper() == "ADMINISTRADOR"
 
 def hora_panama_str():
     return datetime.now(pytz.timezone('America/Panama')).strftime("%Y-%m-%d %H:%M:%S")
@@ -546,12 +535,15 @@ else:
                 registrar_actividad(st.session_state.usuario_actual, "CAMBIO_MODO", "EDICION", "Modo Edición activado", evitar_duplicado=False)
                 st.rerun()
 
-            # --- CHAT OPERATIVO Y MONITOR AUTO-ACTUALIZABLE (DEBAJO DE EDITAR, ARRIBA DE CERRAR SESIÓN) ---
+            # --- CHAT OPERATIVO Y MONITOR CON BOTÓN ACTUALIZAR MANUAL (DEBAJO DE EDITAR, ARRIBA DE CERRAR SESIÓN) ---
             st.divider()
             st.subheader("💬 Chat Operativo C.O.N - C5")
 
-            @st.fragment(run_every=5)
-            def monitor_actividad_y_mensajes_auto():
+            @st.fragment
+            def monitor_actividad_y_mensajes_manual():
+                if st.button("🔄 Actualizar", key="btn_actualizar_manual_sb", use_container_width=True):
+                    pass
+
                 sesiones_activas = {}
                 llenando_en_otra_maquina = {}
 
@@ -584,7 +576,7 @@ else:
                                 if f_usr in llenando_en_otra_maquina:
                                     del llenando_en_otra_maquina[f_usr]
                     except Exception:
-                        pass
+                        st.caption("⚠️ Cuota de lectura temporal; pulse Actualizar en 1 min.")
 
                 otros_llenando = {
                     u: info for u, info in llenando_en_otra_maquina.items()
@@ -648,7 +640,7 @@ else:
                         unsafe_allow_html=True
                     )
 
-            monitor_actividad_y_mensajes_auto()
+            monitor_actividad_y_mensajes_manual()
 
             if hoja_chat:
                 with st.form(f"form_chat_c5_sb_{st.session_state.chat_key}", clear_on_submit=True):
@@ -1148,7 +1140,6 @@ else:
         else:
             df_registros = pd.DataFrame(filas_db)
 
-            # Orden preferido de columnas
             orden_cols = [
                 "id", "FECHA_HORA", "MODO", "FECHA_EVENTO", "PROVINCIA", "DISTRITO",
                 "CORREGIMIENTO", "REFERENCIA", "ZP_POLICIAL", "RECURSOS", "CENTRO_DE_MANDO",
