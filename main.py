@@ -23,7 +23,7 @@ def init_connection():
 
 supabase = init_connection()
 
-# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS EN CACHÉ (MAESTRO + PESTAÑA CHAT) ---
+# --- 1.5 CONFIGURACIÓN DE GOOGLE SHEETS EN CACHÉ (MAESTRO + CHAT + ACTIVIDAD) ---
 @st.cache_resource
 def init_gspread_workbook():
     scopes = [
@@ -50,15 +50,29 @@ def obtener_hoja_chat(libro):
     except Exception:
         return None
 
+def obtener_hoja_actividad(libro):
+    if not libro:
+        return None
+    try:
+        return libro.worksheet("ACTIVIDAD_C5")
+    except gspread.WorksheetNotFound:
+        ws = libro.add_worksheet(title="ACTIVIDAD_C5", rows=2000, cols=5)
+        ws.append_row(["FECHA_HORA", "USUARIO", "EVENTO", "MODO", "DETALLE"])
+        return ws
+    except Exception:
+        return None
+
 try:
     libro_excel = init_gspread_workbook()
     hoja_excel = libro_excel.worksheet("REGISTRO_MAESTRO_C5")
     hoja_chat = obtener_hoja_chat(libro_excel)
+    hoja_actividad = obtener_hoja_actividad(libro_excel)
 except Exception as e:
     st.error(f"🚨 ERROR DE CONEXIÓN CON EXCEL: {e}")
     libro_excel = None
     hoja_excel = None
     hoja_chat = None
+    hoja_actividad = None
 
 # ==============================================================================
 # 2. CONFIGURACIÓN DE PÁGINA Y ESTILOS HUD (VIDEO CACHEADO EN BASE64)
@@ -143,9 +157,28 @@ if 'modo_pantalla' not in st.session_state: st.session_state.modo_pantalla = "NU
 if 'caso_editar' not in st.session_state: st.session_state.caso_editar = None
 if 'form_key' not in st.session_state: st.session_state.form_key = 0
 if 'chat_key' not in st.session_state: st.session_state.chat_key = 0
+if 'ultimo_evento_act' not in st.session_state: st.session_state.ultimo_evento_act = ""
 
 def hora_panama_str():
     return datetime.now(pytz.timezone('America/Panama')).strftime("%Y-%m-%d %H:%M:%S")
+
+def registrar_actividad(usuario, evento, modo="", detalle="", evitar_duplicado=True):
+    if not hoja_actividad or not usuario:
+        return
+    firma = f"{usuario}|{evento}|{modo}|{detalle}"
+    if evitar_duplicado and st.session_state.get("ultimo_evento_act") == firma:
+        return
+    try:
+        hoja_actividad.append_row([
+            hora_panama_str(),
+            usuario,
+            evento,
+            modo or st.session_state.get("modo_pantalla", "NUEVO"),
+            detalle
+        ])
+        st.session_state.ultimo_evento_act = firma
+    except Exception:
+        pass
 
 def calcular_minutos(t_inicio, t_evento):
     if not t_inicio or not t_evento: return 0.0
@@ -196,6 +229,7 @@ def pantalla_login():
         if user in usuarios_permitidos and usuarios_permitidos[user] == password:
             st.session_state.autenticado = True
             st.session_state.usuario_actual = user
+            registrar_actividad(user, "INICIO_SESION", "NUEVO", "Sesión iniciada", evitar_duplicado=False)
             st.success(f"Bienvenido {user}")
             st.rerun()
         else:
@@ -471,14 +505,145 @@ else:
                 st.session_state.lat_f = ""
                 st.session_state.lon_f = ""
                 st.session_state.form_key += 1
+                registrar_actividad(st.session_state.usuario_actual, "CAMBIO_MODO", "NUEVO", "Modo Nuevo activado", evitar_duplicado=False)
                 st.rerun()
                 
             if st.button("✏️ Editar", use_container_width=True):
                 st.session_state.modo_pantalla = "EDICION"
+                registrar_actividad(st.session_state.usuario_actual, "CAMBIO_MODO", "EDICION", "Modo Edición activado", evitar_duplicado=False)
                 st.rerun()
+
+            # --- CHAT OPERATIVO Y MONITOR DE SESIONES/CAPTURA (DEBAJO DE EDITAR, ARRIBA DE CERRAR SESIÓN) ---
+            st.divider()
+
+            @st.fragment
+            def seccion_chat_y_actividad_sidebar():
+                st.subheader("💬 Chat Operativo C.O.N - C5")
+
+                # Monitor de usuarios que iniciaron sesión y quién está llenando datos en otra máquina
+                sesiones_activas = {}
+                llenando_en_otra_maquina = {}
+
+                if hoja_actividad:
+                    try:
+                        filas_act = hoja_actividad.get_all_values()
+                        for fila in filas_act[1:][-80:]:
+                            if len(fila) < 3:
+                                continue
+                            f_hora, f_usr, f_evt = fila[0], fila[1].strip(), fila[2].strip()
+                            f_mod = fila[3].strip() if len(fila) > 3 else ""
+                            f_det = fila[4].strip() if len(fila) > 4 else ""
+                            if not f_usr:
+                                continue
+
+                            if f_evt == "INICIO_SESION":
+                                sesiones_activas[f_usr] = f"{f_hora} ({f_mod or 'NUEVO'})"
+                                if f_usr in llenando_en_otra_maquina:
+                                    del llenando_en_otra_maquina[f_usr]
+                            elif f_evt == "CERRAR_SESION":
+                                if f_usr in sesiones_activas:
+                                    del sesiones_activas[f_usr]
+                                if f_usr in llenando_en_otra_maquina:
+                                    del llenando_en_otra_maquina[f_usr]
+                            elif f_evt == "LLENANDO_DATOS":
+                                sesiones_activas[f_usr] = f"{f_hora} ({f_mod})"
+                                llenando_en_otra_maquina[f_usr] = f"{f_mod} - {f_det} [{f_hora}]"
+                            elif f_evt in ("GUARDADO_NUEVO", "ACTUALIZADO_EDICION"):
+                                sesiones_activas[f_usr] = f"{f_hora} ({f_mod})"
+                                if f_usr in llenando_en_otra_maquina:
+                                    del llenando_en_otra_maquina[f_usr]
+                    except Exception:
+                        pass
+
+                otros_llenando = {
+                    u: info for u, info in llenando_en_otra_maquina.items()
+                    if u != st.session_state.get("usuario_actual")
+                }
+
+                if otros_llenando:
+                    items_llenando = "<br>".join([f"• <b>{u}</b>: {info}" for u, info in otros_llenando.items()])
+                    st.markdown(
+                        f"<div style='padding:8px; margin-bottom:8px; border-radius:8px; border:1px solid #facc15; background:rgba(120,53,15,0.35); font-size:12px; color:#fef08a;'>"
+                        f"<b>✍️ Llenando datos en otra máquina:</b><br>{items_llenando}"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
+                else:
+                    st.markdown(
+                        "<div style='padding:6px 8px; margin-bottom:8px; border-radius:8px; border:1px solid rgba(0,212,255,0.25); background:rgba(15,23,42,0.45); font-size:12px; color:#94a3b8;'>"
+                        "✍️ Sin otro usuario llenando datos en otra máquina."
+                        "</div>",
+                        unsafe_allow_html=True
+                    )
+
+                if sesiones_activas:
+                    lista_ses = ", ".join([f"<b>{u}</b>" for u in sesiones_activas.keys()])
+                    st.markdown(
+                        f"<div style='padding:6px 8px; margin-bottom:8px; border-radius:8px; border:1px solid rgba(56,189,248,0.3); background:rgba(15,23,42,0.45); font-size:12px; color:#e2e8f0;'>"
+                        f"🟢 <b>Sesiones iniciadas:</b> {lista_ses}"
+                        f"</div>",
+                        unsafe_allow_html=True
+                    )
+
+                if not hoja_chat:
+                    st.warning("No se pudo conectar con CHAT_C5 en Google Sheets.")
+                else:
+                    if st.button("🔄 Actualizar", key="btn_refrescar_chat_sb", use_container_width=True):
+                        pass
+
+                    try:
+                        filas_chat = hoja_chat.get_all_values()
+                    except Exception as e:
+                        st.error(f"Error leyendo chat: {e}")
+                        filas_chat = []
+
+                    mensajes_recientes = filas_chat[1:][-20:] if len(filas_chat) > 1 else []
+
+                    chat_html = ""
+                    if mensajes_recientes:
+                        for fila in mensajes_recientes:
+                            f_hora = fila[0] if len(fila) > 0 else ""
+                            f_usr = fila[1] if len(fila) > 1 else "USUARIO"
+                            f_mod = fila[2] if len(fila) > 2 else ""
+                            f_msg = fila[3] if len(fila) > 3 else ""
+                            chat_html += (
+                                f"<div style='margin-bottom:6px; padding:6px 8px; border-left:3px solid #00d4ff; background:rgba(15,23,42,0.65); border-radius:4px;'>"
+                                f"<span style='color:#38bdf8; font-weight:bold; font-size:11px;'>{f_usr}</span> "
+                                f"<span style='color:#94a3b8; font-size:10px;'>[{f_mod} | {f_hora}]</span><br>"
+                                f"<span style='color:#f1f5f9; font-size:12px;'>{f_msg}</span>"
+                                f"</div>"
+                            )
+                    else:
+                        chat_html = "<span style='color:#64748b; font-size:12px;'>Aún no hay mensajes en CHAT_C5.</span>"
+
+                    st.markdown(
+                        f"<div style='height:170px; overflow-y:auto; padding:8px; border:1px solid rgba(0,212,255,0.3); border-radius:8px; background:rgba(10,15,25,0.55); margin-bottom:8px;'>{chat_html}</div>",
+                        unsafe_allow_html=True
+                    )
+
+                    with st.form(f"form_chat_c5_sb_{st.session_state.chat_key}", clear_on_submit=True):
+                        nuevo_mensaje = st.text_input("Escribir mensaje al turno / centro de mando:", placeholder="Escribe un reporte o coordinación...")
+                        enviar_msg = st.form_submit_button("Enviar Mensaje", use_container_width=True)
+
+                        if enviar_msg:
+                            if nuevo_mensaje.strip():
+                                try:
+                                    hoja_chat.append_row([
+                                        hora_panama_str(),
+                                        st.session_state.get("usuario_actual", "USUARIO"),
+                                        st.session_state.get("modo_pantalla", "NUEVO"),
+                                        nuevo_mensaje.strip().upper()
+                                    ])
+                                    st.session_state.chat_key += 1
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Error al enviar mensaje: {e}")
+
+            seccion_chat_y_actividad_sidebar()
             
             st.divider()
             if st.button("Cerrar Sesión", use_container_width=True):
+                registrar_actividad(st.session_state.usuario_actual, "CERRAR_SESION", st.session_state.modo_pantalla, "Sesión cerrada", evitar_duplicado=False)
                 st.session_state.autenticado = False
                 st.session_state.usuario_actual = None 
                 st.rerun()
@@ -500,6 +665,7 @@ else:
                         if respuesta.data:
                             st.session_state.caso_editar = respuesta.data[0]
                             st.session_state.form_key += 1
+                            registrar_actividad(st.session_state.usuario_actual, "LLENANDO_DATOS", "EDICION", f"Editando ID {id_busqueda}", evitar_duplicado=False)
                             st.success(f"Caso {id_busqueda} cargado.")
                             st.rerun()
                         else:
@@ -548,6 +714,7 @@ else:
             if lat_click != 8.9824 and lng_click != -79.5199:
                 st.session_state.lat_f = lat_click
                 st.session_state.lon_f = lng_click
+                registrar_actividad(st.session_state.usuario_actual, "LLENANDO_DATOS", st.session_state.modo_pantalla, "Capturando coordenadas en mapa")
 
         lat_val = st.session_state.lat_f if st.session_state.lat_f else datos_cargados.get("LATITUD", "")
         lon_val = st.session_state.lon_f if st.session_state.lon_f else datos_cargados.get("LONGITUD", "")
@@ -671,7 +838,6 @@ else:
         tv2.metric("V. ATENCIÓN (min)", f"{v_aten}")
         tv3.metric("V. CIERRE (min)", f"{v_cier}")
 
-        # Indicador local de captura activa / cambios sin guardar (Opción B)
         hay_captura = any([
             provincia != "SELECCIONAR",
             distrito != "SELECCIONAR",
@@ -687,8 +853,9 @@ else:
         ])
 
         if hay_captura or st.session_state.get("caso_editar"):
-            estado_txt = f"✍️ **Capturando / Editando ({st.session_state.usuario_actual}):** Hay datos en curso pendientes de guardar."
-            st.warning(estado_txt)
+            desc_cap = provincia if provincia != "SELECCIONAR" else ("Editando caso" if st.session_state.get("caso_editar") else "Llenando formulario")
+            registrar_actividad(st.session_state.usuario_actual, "LLENANDO_DATOS", st.session_state.modo_pantalla, desc_cap)
+            st.warning(f"✍️ **Capturando / Editando ({st.session_state.usuario_actual}):** Hay datos en curso pendientes de guardar.")
         else:
             st.caption(f"🟢 **Listo para capturar:** Operador activo: {st.session_state.usuario_actual} | Modo: {st.session_state.modo_pantalla}")
 
@@ -865,7 +1032,9 @@ else:
                             hoja_excel.append_row(datos_excel)
                         except Exception:
                             pass
-                            
+
+                        registrar_actividad(st.session_state.usuario_actual, "GUARDADO_NUEVO", modo, f"ID {nuevo_id} - {provincia}", evitar_duplicado=False)
+                        st.session_state.ultimo_evento_act = ""
                         st.session_state.mensaje_exito = f"✔️ Registro NUEVO guardado con éxito por {st.session_state.usuario_actual} en Supabase y Google Sheets."
                         st.session_state.lat_f = ""
                         st.session_state.lon_f = ""
@@ -903,7 +1072,9 @@ else:
                                 st.session_state.mensaje_exito = f"✔️ Actualizado en Supabase. (Advertencia: ID {id_caso} no encontrado en Excel)."
                         except Exception as e:
                             st.session_state.mensaje_exito = f"⚠️ Actualizado en Supabase, pero hubo un error en Excel: {e}"
-                        
+
+                        registrar_actividad(st.session_state.usuario_actual, "ACTUALIZADO_EDICION", modo, f"ID {id_caso} - {provincia}", evitar_duplicado=False)
+                        st.session_state.ultimo_evento_act = ""
                         st.session_state.lat_f = ""
                         st.session_state.lon_f = ""
                         st.session_state.caso_editar = None
@@ -912,68 +1083,3 @@ else:
                         
                 except Exception as e:
                     st.error(f"Error al guardar: {e}")
-
-    # --- 11. CHAT OPERATIVO C5 (GUARDADO EN PESTAÑA CHAT_C5 DE GOOGLE SHEETS) ---
-    st.divider()
-
-    @st.fragment
-    def seccion_chat_c5():
-        st.subheader("💬 Chat Operativo C.O.N - C5")
-        if not hoja_chat:
-            st.warning("No se pudo conectar con la pestaña CHAT_C5 en Google Sheets.")
-            return
-
-        col_btn_chat, _ = st.columns([1, 4])
-        if col_btn_chat.button("🔄 Actualizar Chat", key="btn_refrescar_chat"):
-            pass
-
-        try:
-            filas_chat = hoja_chat.get_all_values()
-        except Exception as e:
-            st.error(f"Error leyendo mensajes del chat: {e}")
-            filas_chat = []
-
-        mensajes_recientes = filas_chat[1:][-25:] if len(filas_chat) > 1 else []
-
-        chat_html = ""
-        if mensajes_recientes:
-            for fila in mensajes_recientes:
-                f_hora = fila[0] if len(fila) > 0 else ""
-                f_usr = fila[1] if len(fila) > 1 else "USUARIO"
-                f_mod = fila[2] if len(fila) > 2 else ""
-                f_msg = fila[3] if len(fila) > 3 else ""
-                chat_html += (
-                    f"<div style='margin-bottom:8px; padding:6px 10px; border-left:3px solid #00d4ff; background:rgba(15,23,42,0.55); border-radius:4px;'>"
-                    f"<span style='color:#38bdf8; font-weight:bold; font-size:12px;'>{f_usr}</span> "
-                    f"<span style='color:#94a3b8; font-size:11px;'>[{f_mod} | {f_hora}]</span><br>"
-                    f"<span style='color:#f1f5f9; font-size:13px;'>{f_msg}</span>"
-                    f"</div>"
-                )
-        else:
-            chat_html = "<span style='color:#64748b;'>Aún no hay mensajes registrados en CHAT_C5.</span>"
-
-        st.markdown(
-            f"<div style='height:180px; overflow-y:auto; padding:10px; border:1px solid rgba(0,212,255,0.3); border-radius:8px; background:rgba(10,15,25,0.5); margin-bottom:10px;'>{chat_html}</div>",
-            unsafe_allow_html=True
-        )
-
-        with st.form(f"form_chat_c5_{st.session_state.chat_key}", clear_on_submit=True):
-            c_msg, c_snd = st.columns([4, 1])
-            nuevo_mensaje = c_msg.text_input("Escribir mensaje al turno / centro de mando:", placeholder="Escribe un reporte o coordinación...")
-            enviar_msg = c_snd.form_submit_button("Enviar Mensaje", use_container_width=True)
-
-            if enviar_msg:
-                if nuevo_mensaje.strip():
-                    try:
-                        hoja_chat.append_row([
-                            hora_panama_str(),
-                            st.session_state.get("usuario_actual", "USUARIO"),
-                            st.session_state.get("modo_pantalla", "NUEVO"),
-                            nuevo_mensaje.strip().upper()
-                        ])
-                        st.session_state.chat_key += 1
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Error al enviar mensaje a CHAT_C5: {e}")
-
-    seccion_chat_c5()
